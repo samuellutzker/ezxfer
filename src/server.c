@@ -394,9 +394,6 @@ static void conn_free(conn *c)
 static char *g_template; /* contents of --web file, if any */
 static size_t g_template_len;
 
-/* Identifies the page and service worker being served. Pages compare it with
- * the one in "hello" and reload when they are older than the server, so a
- * page left open across a server upgrade never talks an outdated protocol. */
 /* The page's scripts, served as /<name>.js (embedded from web/ at build time). */
 typedef struct {
     const char *path;
@@ -414,6 +411,9 @@ static const script *find_script(const char *path)
     return NULL;
 }
 
+/* Identifies the page and scripts being served. Pages compare it with the
+ * one in "hello" and reload when they are older than the server, so a page
+ * left open across a server upgrade never talks an outdated protocol. */
 static char g_build[17];
 
 static void compute_build_id(void)

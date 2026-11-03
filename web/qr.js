@@ -1,7 +1,7 @@
-// QR code encoder for the page, a port of src/qr.c (byte mode, versions 1-40).
+// QR code encoder for the page (ISO/IEC 18004, byte mode, versions 1-40).
 // The page draws its QR code itself so that the encryption key in the join
-// link never goes to the server. tests/test_qr_js.mjs checks it against the C
-// encoder module for module.
+// link never goes to the server. Unit-tested in tests/test_qr_js.mjs;
+// tests/test_qr_reference.py compares it module for module with python-qrcode.
 'use strict';
 (function (root) {
   // Error-correction codewords per block and number of blocks, indexed [ecl][version].
@@ -53,8 +53,10 @@
     (x, y) => (x * y % 2 + x * y % 3) % 2 === 0, (x, y) => ((x + y) % 2 + x * y % 3) % 2 === 0,
   ];
 
-  // Encodes a string (as UTF-8) or bytes. Returns { version, ecl, mask, size, mod }
-  // with mod[y][x] = 1 for dark modules. Same parameters as qr_encode() in src/qr.c.
+  // Encodes a string (as UTF-8) or bytes in the smallest version that fits.
+  // ecl: minimum error correction, 0-3 = L, M, Q, H; boost: use a higher level
+  // if it fits in the same version; forceMask: 0-7, or -1 to pick the best.
+  // Returns { version, ecl, mask, size, mod } with mod[y][x] = 1 for dark modules.
   function encode(text, ecl = 1, boost = true, forceMask = -1) {
     const data = typeof text === 'string' ? new TextEncoder().encode(text) : text;
     let ver, need = 0;
@@ -193,7 +195,7 @@
     return p + (Math.ceil(dev / total) - 1) * 10;
   }
 
-  // An SVG document, like qr_to_svg() in src/qr.c.
+  // An SVG document with a quiet zone of `border` modules.
   function svg(text, border = 4) {
     const q = encode(text), dim = q.size + 2 * border;
     let d = '';

@@ -860,11 +860,11 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
 
   // ---------- streaming downloads (service worker) ----------
   // Without a save dialog, received files are streamed into the browser's
-  // download manager through sw.js instead of being collected in memory.
-  // Service workers need a secure context (HTTPS or localhost). iOS is left out
-  // on purpose: its WebKit does not reliably turn such a stream into a download,
-  // and a transfer that "completes" without a file would be worse than the
-  // in-memory fallback.
+  // download manager through sw.js. Service workers need a secure context
+  // (HTTPS or localhost). iOS is left out on purpose: its WebKit does not
+  // reliably turn such a stream into a download, and a transfer that
+  // "completes" without a file would be worse than the fallbacks below
+  // (browser storage, then memory).
   const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   const swEligible = window.isSecureContext && 'serviceWorker' in navigator && !isIOS;
   const swReady = swEligible

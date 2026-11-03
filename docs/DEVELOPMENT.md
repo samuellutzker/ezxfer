@@ -49,7 +49,7 @@ There are no threads and no locks.
 2. With TLS only: `TS_DETECT` → `TS_HANDSHAKE` → `TS_READY`, in `tls_progress()`. Detect peeks at the first byte: `0x16` is a TLS ClientHello, anything else is plain HTTP, which gets a 301 to `https://`.
 3. `handle_http()` → route:
    - `/` serves the pre-rendered page
-   - `/sw.js`, `/e2e.js`, `/qr.js` serve the scripts
+   - `/sw.js`, `/e2e.js`, `/qr.js`, `/check.js` serve the scripts (the `SCRIPTS` table)
    - `/ws` upgrades the connection: `ws_upgrade()`
    - `/health`
 4. `handle_ws()`: parse frames, answer `ping`/`close`, reassemble fragments, and `relay()` data frames to the peer **unchanged**.
@@ -81,7 +81,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
 
 Browsers make you click through a warning for it. They also behave differently with a certificate they don't trust:
 - Safari may still refuse the WebSocket;
-- Chrome won't register the service worker, so Android falls back to the in-memory download.
+- Chrome won't register the service worker, so Android falls back to browser storage.
 
 **Build id.** The server hashes (FNV-1a) the served page and scripts at startup. `{{VERSION}}` and `{{BUILD}}` are substituted once, in `render_page()`. `hello` carries the build id; a page with a different one reloads itself. That's why a page left open across an upgrade never speaks an old protocol.
 
@@ -147,7 +147,7 @@ Optional, offered only on HTTPS pages (WebCrypto needs a secure context, and wit
 - `wire()` sends everything for the other device. In an encrypted session it throws on anything that isn't an `E2E.Sealed`. Messages go as `{"type":"sealed","box":<base64>}`, chunks as header + box.
 - `receive()` handles every incoming frame in order. Server messages and `mode` are plaintext; everything else is dropped until the handshake is done, and in an encrypted session unless it opens with the peer's key.
 
-**What it protects.** File contents, names, sizes and all other messages, against the relay and anything between it and the browsers (e.g. a TLS-terminating proxy). The page itself still comes from the server, so this does not protect against a server that serves a modified page. The server can still see timing and approximate sizes, and can drop or delay messages.
+**What it protects.** File contents, names, exact sizes and all other messages, against the relay and anything between it and the browsers (e.g. a TLS-terminating proxy). The page itself still comes from the server, so this does not protect against a server that serves a modified page. The server can still see timing and approximate sizes, and can drop or delay messages.
 
 ## Integrity
 
@@ -189,7 +189,7 @@ incoming: offered ─▶ saving ─▶ receiving ─▶ checking ─▶ done
 1. `showSaveFilePicker()`: desktop Chrome/Edge, in a secure context (HTTPS or `localhost`);
 2. `streamWriter()`: the service worker, in a secure context that isn't iOS. That means Android and desktop Firefox. iOS is excluded because WebKit doesn't reliably turn such a stream into a download, and a transfer that "completes" without a file would be worse than the fallbacks. If the download doesn't start within 5 s, the page falls back to the next.
 3. `storageWriter()`: the site's private storage on disk (OPFS), in a secure context with `createWritable()` and room for the file. That means iPhone, iPad and Safari over HTTPS. Chunks are written as plain copies (some browsers mishandle views into larger buffers). Files stay there while their page is open (for Save again and Open): each page holds a Web Lock per file, and a page that loads deletes the files no page holds. If there isn't room, a large file goes to memory with a warning.
-4. `memoryWriter()`: everything else, i.e. plain HTTP. Every 64 MB the pieces are joined into a Blob, which Chrome can move out of the page's memory; other browsers, iOS above all, keep it all in memory and may kill the tab for files of several GB. So where nothing but memory is available (`memoryOnly`), offers over 1 GB show a warning and accepting asks first.
+4. `memoryWriter()`: everything else, mostly plain HTTP. Every 64 MB the pieces are joined into a Blob, which Chrome can move out of the page's memory; other browsers, iOS above all, keep it all in memory and may kill the tab for files of several GB. So where nothing but memory is available (`memoryOnly`), offers over 1 GB show a warning and accepting asks first.
 
 Writes are chained on `t.chain`; acks are sent after each write.
 
@@ -198,13 +198,12 @@ Writes are chained on `t.chain`; acks are sent after each write.
 **Rendering.** `render(t)` marks a row dirty; `draw(t)` redraws it at most once per animation frame.
 
 **Other parts:**
-- `updateWakeLock()` keeps the screen on while transfers are busy.
 - `openFile()`: the "Open" button on received files, for files saved through the dialog (read back with `handle.getFile()`), kept in storage or held in memory. Only for types the browser shows without running anything from the file (`VIEWABLE`): an opened `blob:` URL has this page's origin, so HTML or SVG could run scripts on it. Streamed downloads can't be opened; the page doesn't learn where they were saved.
 - `setPicking()` / `setPeerPicking()` implement the "Choosing files…" and "Choosing where to save…" status:
   - **Start:** the file input's `click`, the desktop save dialog, or the start of a download. On Android, Chrome may ask for a save location there, depending on its settings.
   - **End:** `change` or `cancel`, or focus returning after the picker took it away.
   - **Download prompts:** the page can't know whether one will appear, so `maybeChoosingSaveLocation()` withdraws the announcement after 3 s unless the page was left.
-- `updateWakeLock()`: the Wake Lock API needs a secure context. Elsewhere, touch devices get a "keep this screen on" hint instead.
+- `updateWakeLock()` keeps the screen on while transfers are busy (or checking). The Wake Lock API needs a secure context; elsewhere, touch devices get a "keep this screen on" hint instead.
 - `window.ezxfer` exposes state (including `encrypted` and `rejected`) and fault injection (`dropConnection`, `freezeConnection`) **for the tests only**.
 
 ## Tests
@@ -245,9 +244,13 @@ What the suites cover, beyond the basics:
   - resume after the sender or the receiver drops;
   - choosing files and save locations versus real disconnects;
   - dead-connection detection, phone reloads, unreadable files;
+  - damage injected on the way and while saving, reported on both devices;
+  - receiving into browser storage (HTTPS) or memory (HTTP) on an emulated iPhone, and the warning for huge offers;
+  - opening received files, and no Open for HTML;
+  - no reconnect messages on the device whose own picker caused the drop;
   - wake lock, background-tab throttling;
   - session full or stale, server upgrade and restart, layout.
-  - **TLS only, encryption:** every frame each page sends and receives is recorded and searched for file contents, names and the key (a plaintext session is the control); joining by QR and by typed code with a wrong and right key; injected, forged and reflected messages dropped; resume and reload.
+  - **TLS only, encryption:** every frame each page sends and receives is recorded and searched for file contents, names and the key (a plaintext session is the control); joining by QR and by typed code with a wrong and right key (and the key field's formatting); the copy button; injected, forged and reflected messages dropped; resume and reload.
 
 Useful patterns already used in the suites:
 
@@ -272,4 +275,5 @@ Servers started by the tests run with `--quiet`. To debug the server, run it you
   ```sh
   cc -fsanitize=address,undefined -DEZX_TLS -Ibuild src/*.c -lssl -lcrypto
   ```
+- **New script:** add it to `SCRIPTS` in the `Makefile` and in `src/server.c`, and load it in `index.html`; it's then embedded, served and part of the build id.
 - **Version:** bump `EZX_VERSION` in `src/server.c`. The build id changes on its own whenever the page or a script changes.

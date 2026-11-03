@@ -26,7 +26,7 @@ self.addEventListener('message', (e) => {
     pull() { if (onRoom) { const f = onRoom; onRoom = null; f(); } },
     // the user cancelled the download in the browser
     cancel() { port.postMessage({ type: 'cancelled' }); },
-  }, { highWaterMark: 4 }); // buffer up to 4 chunks (~1 MB)
+  }, { highWaterMark: 4 }); // buffer up to 4 chunks (~4 MB)
 
   port.onmessage = ({ data }) => {
     try {
