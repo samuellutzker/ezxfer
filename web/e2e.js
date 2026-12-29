@@ -13,8 +13,9 @@
 // - The key is made in the browser, by newKey() below (crypto.getRandomValues).
 //   The server never sends one. index.html shows it on screen, puts it in the
 //   link after "#", and keeps it in sessionStorage; it never sends it.
-// - index.html writes to the network in exactly two places: toServer() (only
-//   "ping" and the handshake, whose key check is a sealed box) and wire(). In
+// - index.html writes to the network in exactly two places: inClear() (only
+//   "ping", the session's options, i.e. whether it's a group and encrypted, and
+//   the handshake, whose key check is a sealed box) and wire(). In
 //   an encrypted session wire() throws on anything that isn't a Sealed box, and
 //   only seal() below can create one.
 // - The AES keys are derived inside channel() and never leave it.
@@ -91,7 +92,7 @@
   }
 
   // The encrypted channel between this device (`me`) and the other one (`peer`),
-  // both named by their client ids. Each direction gets its own AES-256 key,
+  // both named by the ids the server gives them. Each direction gets its own AES-256 key,
   // derived with HKDF-SHA256 from the key text, salted with the session code and
   // labelled "from>to". So a box opens only on the device it was sealed for, and
   // a relay can't bounce a device's own boxes back to it. The AES keys are

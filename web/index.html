@@ -122,7 +122,27 @@ form.join input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(
 .connected-info .who { flex: 1; min-width: 0; }
 .connected-info .who b { display: block; font-size: 16px; }
 .connected-info .who span { color: var(--muted); font-size: 13px; }
-body.connected .waiting-only { display: none; }
+body.connected .waiting-only, body.connected .alone-only { display: none; }
+#connectCard { display: flex; flex-direction: column; }
+/* Group: the devices, and below them the code for more to join */
+body.connected.invite .waiting-only { display: block; order: 1; margin-top: 20px; }
+.devices { margin-top: 16px; }
+.dev { display: flex; align-items: center; gap: 10px; min-height: 36px; font-size: 14px; }
+.dev .dot { background: var(--muted); flex: none; }
+.dev.on .dot { background: var(--ok); }
+.dev b { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev small { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.dev input { flex: 1; min-width: 0; padding: 5px 9px; margin-left: -4px; border-radius: 9px; background: var(--faint); border: 1px solid var(--card-border); outline: none; font-weight: 600; }
+.dev input:focus { border-color: var(--accent); }
+.devices .btn { width: 100%; margin-top: 8px; }
+.targets { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 0 0 14px; font-size: 13px; color: var(--muted); }
+.chip { appearance: none; cursor: pointer; padding: 6px 12px; border-radius: 999px; background: var(--faint); border: 1px solid var(--card-border); font-size: 13px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.parts:not(:empty) { margin-top: 7px; font-size: 12.5px; }
+.part { display: flex; justify-content: space-between; gap: 12px; }
+.part b { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.part span { color: var(--muted); text-align: right; }
+.part .st-done { color: var(--ok); } .part .st-err { color: var(--err); } .part .st-warn { color: var(--warn); }
 body.connected .connected-info { display: flex; }
 
 /* Transfer card */
@@ -134,9 +154,9 @@ body.connected .connected-info { display: flex; }
 .drop b { display: block; font-size: 16px; margin-bottom: 2px; }
 .drop span { color: var(--muted); font-size: 13.5px; }
 .drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
-body:not(.connected) .drop { pointer-events: none; opacity: .4; }
+body:not(.cansend) .drop { pointer-events: none; opacity: .4; }
 .locked { display: none; color: var(--muted); font-size: 13px; text-align: center; margin-top: 10px; }
-body:not(.connected) .locked { display: block; }
+body:not(.cansend) .locked { display: block; }
 
 .section-title { display: flex; justify-content: space-between; align-items: center; margin: 22px 0 10px; font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
 .list { display: flex; flex-direction: column; gap: 10px; }
@@ -203,8 +223,8 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
           <label><input type="checkbox" id="e2eToggle"> End-to-end encryption</label>
           <div class="key" id="keyBox" hidden>Key for joining by code<b id="keyText"></b></div>
         </div>
-        <div class="divider">or join a session</div>
-        <form class="join" id="joinForm" autocomplete="off">
+        <div class="divider alone-only">or join a session</div>
+        <form class="join alone-only" id="joinForm" autocomplete="off">
           <label class="sr" for="joinCode">Session code</label>
           <input id="joinCode" maxlength="6" placeholder="CODE" inputmode="text" autocapitalize="characters" spellcheck="false">
           <button class="btn primary" type="submit">Join</button>
@@ -215,11 +235,21 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
         <div class="who"><b id="peerName">Device</b><span>Connected · session <span id="code2"></span><span class="lock" id="lock" hidden>🔒 End-to-end encrypted</span></span></div>
         <button class="btn ghost small danger" id="leaveBtn">Disconnect</button>
       </div>
+      <div class="devices" id="devices" hidden>
+        <div class="dev on"><span class="dot"></span><input id="myName" maxlength="40" aria-label="Name of this device" autocomplete="off" spellcheck="false"><small>this device</small></div>
+        <div id="devList"></div>
+        <button class="btn ghost small" id="inviteBtn" type="button">Invite</button>
+      </div>
+      <div class="e2e" id="groupBox" hidden>
+        <label><input type="checkbox" id="groupToggle"> Group session</label>
+        <div class="key" id="groupHint"></div>
+      </div>
     </section>
 
     <section class="card">
       <h2>Transfer files</h2>
       <p class="sub" id="transferSub">Files you pick are offered to the other device. Each one starts as soon as they accept it.</p>
+      <div class="targets" id="targets" hidden></div>
       <label class="drop" id="drop">
         <input type="file" id="fileInput" multiple>
         <div class="big"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></div>
@@ -259,6 +289,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
 (function () {
   const CHUNK = Check.CHUNK;             // bytes per binary message (1 MB; checksums are per chunk)
   const MAX_INFLIGHT = 16 * 1024 * 1024; // sent but not yet acknowledged by the receiver
+  const GROUP_INFLIGHT = 4 * 1024 * 1024; // ...per receiver in a group (see OUT_HIGH_WATER_GROUP in server.c)
   const ACK_EVERY = 1024 * 1024;
   const HDR = 12;                        // binary header: u32 transfer id, u64 byte offset
   const BUILD = '{{BUILD}}';             // filled in by the server
@@ -266,22 +297,18 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  // The sender waits for acknowledgements by message, not by timer: browsers
-  // throttle timers in background tabs to about one per second (or minute).
-  let pumpWaiter = null;
-  const pumpWait = () => new Promise((r) => { pumpWaiter = r; });
-  function kickPump() { const w = pumpWaiter; pumpWaiter = null; if (w) w(); }
-
   let ws = null, session = null, joinUrl = '';
-  let peerConnected = false;  // the other device is here and the handshake is done: we talk to it
   let intentionalClose = false, reconnectDelay = 800;
   let requested = null;       // the session code this connection asked to join (null: a new session)
   // End-to-end encryption (all crypto is in e2e.js). The session's key, if it
-  // uses one, and the channel to the other device once both have shown that
-  // they hold that key. Until then, nothing but the handshake goes to it.
-  let keyText = null, keyOwn = false, wantE2E = false, chan = null;
-  let peerMode = null;   // the other device's handshake message
-  let greeting = null;   // what to do once the handshake completes
+  // uses one; the channels to the other devices are in `peers`. Until a device
+  // has shown that it holds the key too, nothing but the handshake goes to it.
+  let keyText = null, keyOwn = false, wantE2E = false;
+  // Session options, kept by the server. The device that opened the session (`owner`) sets them.
+  let owner = false, wantGroup = false;
+  let group = 'pair';        // 'pair': two devices; 'open': up to ten; 'closed': a group nobody new can join
+  let e2eSession = false;    // the server says a key is needed
+  const inGroup = () => group !== 'pair';
   let rejected = 0;      // dropped incoming messages that weren't sealed with the key (exposed for tests)
   const randomHex = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, '0')).join('');
   // Transfer ids start at a random point so a reloaded page never reuses ids
@@ -301,15 +328,40 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     return fresh;
   })();
   const instanceId = randomHex(8); // this page load; tells the other side when we reloaded
-  let peerId = '';            // the other device's client id
-  let peerInstance = '';      // ...and its page load
+  let myId = '', mySlot = 0;  // how the server names us to the other devices
+
+  // The other devices in the session, by id. A device that drops out stays here:
+  // when it returns, its transfers go on.
+  const peers = new Map();
+  const newPeer = (id) => ({
+    id, slot: 0,           // its address in the session, while present
+    name: 'Device',
+    instance: '',          // its page load
+    present: false,        // connected to the server
+    ready: false,          // ...and the handshake is done: we talk to it
+    shown: false,          // shown as connected (also while it's briefly away with a file picker open)
+    chan: null,            // the encrypted channel, in an encrypted session
+    mode: null,            // its handshake message
+    note: '',              // why the handshake isn't done
+    greeting: null,        // what to do once it is
+    announce: '',          // group: what to report once its name is known
+    picking: '', grace: null,             // its file picker, see setPeerPicking()
+    tx: Promise.resolve(),                // messages being sealed, in order
+    queue: [], pumping: false, wake: null,  // files being sent to it, see pump()
+  });
+  const all = () => [...peers.values()];
+  const readyPeers = () => all().filter((p) => p.ready);
+  // Two people's phones are often both "iPhone": then their slot tells them apart.
+  const nameOf = (p) => p.name + (myName() === p.name || all().some((o) => o !== p && o.name === p.name) ? ` (${p.slot + 1})` : '');
+
   let resumes = 0;            // transfers continued after a reconnect (exposed for tests)
   let connections = 0;        // WebSocket connections opened (exposed for tests)
-  const outgoing = new Map(); // id -> transfer we send
-  const incoming = new Map(); // "peerId:id" -> transfer we receive (ids are only unique per sender page)
-  const inKey = (id) => peerId + ':' + (id >>> 0);
-  const sendQueue = [];
-  let pumping = false;
+  const outgoing = new Map(); // id -> transfer to one device
+  const incoming = new Map(); // "peer id:id" -> transfer we receive (ids are only unique per sender page)
+  const inKey = (p, id) => p.id + ':' + (id >>> 0);
+  // A file we offer, to one or more devices: a row in the list, with a transfer (part) per device.
+  const shares = [];
+  let targets = null;         // group: ids of the devices to send to, null for everyone
   const OUT_ACTIVE = ['offered', 'sending', 'finishing'];  // states in which a transfer can still change
   const IN_ACTIVE = ['offered', 'saving', 'receiving', 'checking'];
 
@@ -339,6 +391,9 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     if (/Linux/.test(ua)) return 'Linux computer';
     return 'Device';
   }
+  let chosenName = '';  // in groups people can name their device
+  try { chosenName = localStorage.getItem('ezxfer-name') || ''; } catch (_) {}
+  const myName = () => chosenName || deviceName();
   function toast(msg, isErr) {
     const t = el('div', 'toast' + (isErr ? ' err' : ''), msg);
     $('toasts').appendChild(t);
@@ -347,61 +402,66 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   function setPill(cls, text) { $('pill').className = 'pill ' + cls; $('pillText').textContent = text; }
 
   // ---------- talking to the network ----------
-  // Only toServer() and wire() write to the socket.
-  // toServer(): the server's ping and the encryption handshake, neither of
-  // which says anything about files.
-  function toServer(obj) {
-    if (obj.type !== 'ping' && obj.type !== 'mode') throw new Error('not a server message: ' + obj.type);
-    if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+  // Only inClear() and wire() write to the socket. A message for another device
+  // starts with one character, its slot; the server replaces that with ours.
+  // inClear(): for the server (ping, session options) and the encryption
+  // handshake with device `p`. None of it says anything about files.
+  function inClear(obj, p) {
+    if (!(p ? ['mode'] : ['ping', 'options']).includes(obj.type)) throw new Error('not to be sent in clear: ' + obj.type);
+    if (ws && ws.readyState === 1) ws.send((p ? p.slot : '') + JSON.stringify(obj));
   }
-  // wire(): everything for the other device. In an encrypted session it takes
+  // wire(): everything else for device `p`. In an encrypted session it takes
   // nothing but E2E.Sealed boxes, which only e2e.js can make: plaintext can't
   // reach the network, whatever the rest of the page does.
-  function wire(payload, chunkHeader) {
+  function wire(p, payload, chunkHeader) {
     if (!ws || ws.readyState !== 1) return;
     if (keyText) {
       if (!(payload instanceof E2E.Sealed)) throw new Error('E2E: refusing to send unencrypted data');
       payload = chunkHeader ? payload.bytes : { type: 'sealed', box: E2E.toB64(payload.bytes) };
     }
-    ws.send(chunkHeader ? new Blob([chunkHeader, payload]) : JSON.stringify(payload));
+    ws.send(chunkHeader ? new Blob([String(p.slot), chunkHeader, payload]) : p.slot + JSON.stringify(payload));
   }
-  // A message for the other device, sent once the handshake is done. With
+  // A message for a device, sent once the handshake with it is done. With
   // encryption, sealing is asynchronous; the queue keeps messages in order.
-  let txQueue = Promise.resolve();
-  function toPeer(obj) {
-    if (!peerConnected) return;
-    if (!keyText) { wire(obj); return; }
-    const c = chan;
-    txQueue = txQueue.then(() => c.sealMessage(obj)).then((box) => { if (c === chan) wire(box); }).catch(console.error);
+  function toPeer(p, obj) {
+    if (!p.ready) return;
+    if (!keyText) { wire(p, obj); return; }
+    const c = p.chan;
+    p.tx = p.tx.then(() => c.sealMessage(obj)).then((box) => { if (c === p.chan) wire(p, box); }).catch(console.error);
   }
 
   // Everything that arrives is handled in order, one at a time (opening sealed
   // boxes is asynchronous). The server's messages and the handshake are
-  // plaintext; the rest comes from the other device and is only used after the
-  // handshake, and in an encrypted session only if it opens with the key.
+  // plaintext; the rest comes from another device (whose slot the server put in
+  // front) and is only used after the handshake, and in an encrypted session only
+  // if it opens with the key.
   let rxQueue = Promise.resolve();
-  const FROM_SERVER = ['hello', 'peer', 'error', 'pong'];
   async function receive(data) {
-    let msg = null, header = null, body = null;
+    let msg = null, header = null, body = null, from;
     if (typeof data === 'string') {
-      try { msg = JSON.parse(data); } catch (_) { return; }
-      if (FROM_SERVER.includes(msg.type)) return onServerMessage(msg);
-      if (msg.type === 'mode') return onMode(msg);
+      const fromServer = data[0] === '{';
+      try { msg = JSON.parse(fromServer ? data : data.slice(1)); } catch (_) { return; }
+      if (fromServer) return onServerMessage(msg);
+      from = data[0];
     } else {
-      if (data.byteLength < HDR) return;
-      header = new Uint8Array(data, 0, HDR); body = new Uint8Array(data, HDR);
+      if (data.byteLength < 1 + HDR) return;
+      from = String.fromCharCode(new Uint8Array(data, 0, 1)[0]);
+      header = new Uint8Array(data, 1, HDR); body = new Uint8Array(data, 1 + HDR);
     }
-    if (!peerConnected) return;
+    const p = all().find((q) => q.present && String(q.slot) === from);
+    if (!p) return;
+    if (msg && msg.type === 'mode') return onMode(p, msg);
+    if (!p.ready) return;
     if (keyText) {
-      const c = chan;
+      const c = p.chan;
       try {
         if (header) body = await c.openChunk(header, body);
         else if (msg.type === 'sealed') msg = await c.openMessage(E2E.fromB64(msg.box));
         else throw new Error('not sealed');
       } catch (_) { rejected++; return; }
-      if (c !== chan) return;
+      if (c !== p.chan) return;
     }
-    if (header) onChunk(header, body); else onPeerMessage(msg);
+    if (header) onChunk(p, header, body); else onPeerMessage(p, msg);
   }
 
   // ---------- connection ----------
@@ -427,7 +487,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   // Our connection dropped: keep transfers paused and rejoin the same session.
   function socketLost(sock, code) {
     if (sock !== ws) return;
-    setPeer(false);
+    for (const p of peers.values()) peerGone(p, false);
     if (code === 4001) {
       // the server handed our slot to a connection with the same id: this tab was duplicated
       intentionalClose = true;
@@ -438,7 +498,6 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     }
     if (intentionalClose) { failActive('Disconnected'); return; }
     droppedPicking = ownPickerOpen() ? performance.now() : 0;
-    pauseActive();
     setPill('off', 'Reconnecting…');
     setTimeout(() => { if (ws === sock) connect(session); }, reconnectDelay);
     reconnectDelay = Math.min(reconnectDelay * 2, 8000);
@@ -456,7 +515,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     if (!sock || sock.readyState !== 1 || (aliveCheck && !fresh)) return;
     clearTimeout(aliveCheck);
     const asked = performance.now();
-    toServer({ type: 'ping' });  // answered by the server itself
+    inClear({ type: 'ping' });  // answered by the server itself
     aliveCheck = setTimeout(() => {
       aliveCheck = null;
       if (ws !== sock || lastRx >= asked) return;  // something arrived: alive
@@ -476,11 +535,9 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
 
   function leave(newCode) {
     intentionalClose = true;
-    peerId = ''; peerInstance = '';
     const old = ws; ws = null;
     if (old) old.close();
-    setPeer(false);
-    failActive('Disconnected');
+    forgetAll('Disconnected');
     connect(newCode || null);
   }
 
@@ -507,46 +564,36 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
           if (kept) { setKey(kept.key, kept.own); if (kept.own) wantE2E = true; }  // e.g. after a reload
           else setKey(wantE2E && !requested ? E2E.newKey() : null, true);  // a new session of our own
         }
+        myId = m.id; mySlot = m.slot; owner = !!m.owner; group = m.group; e2eSession = !!m.e2e;
+        helloAt = performance.now();
+        if (owner) {  // a new session of ours gets the options chosen here; when returning, the server knows them
+          if (requested) wantGroup = group === 'open';
+          if (wantGroup !== (group === 'open') || e2eSession !== !!keyText) sendOptions();
+        }
         joinUrl = m.url;
         $('code').textContent = session; $('code2').textContent = session;
         showJoinLink();
         history.replaceState(null, '', '?s=' + session);
-        if (!peerConnected) setPill('wait', 'Waiting for device');
+        showState();
         break;
-      case 'peer':
-        if (m.connected) {
-          const id = String(m.id || '');
-          const same = id !== '' && id === peerId;
-          const wasPicking = same && peerPicking;  // back from its file picker: nothing to report
-          setPeerPicking(false);
-          if (!same) { failActive('The other device left'); peerId = id; peerInstance = ''; }
-          resetHandshake();
-          peerConnected = false;  // nothing goes to the device until the handshake is done
-          greeting = { same, wasPicking };
-          return startHandshake();
-        } else {
-          resetHandshake();
-          pauseActive();
-          if (peerPicking) {
-            // Phones usually lose the connection while their file picker is open.
-            // That's not the device going away: keep the transfer screen and wait.
-            peerConnected = false;
-            setPill('wait', peerPickLabel);
-            pickGrace = setTimeout(() => {
-              setPeerPicking(false); setPeer(false);
-              toast('Device disconnected — waiting for it to come back', true);
-            }, PICK_GRACE);
-          } else {
-            setPeer(false);
-            toast('Device disconnected — waiting for it to come back', true);
-          }
-        }
-        break;
+      case 'options': return onOptions(m);
+      case 'peer': {
+        const id = String(m.id), known = peers.get(id);
+        if (!m.connected) { if (known) peerGone(known, true); break; }
+        // For two devices, a different one takes the other's place. In a group both stay.
+        if (!known && !inGroup()) for (const p of all()) forget(p, 'The other device left');
+        const p = known || newPeer(id);
+        const wasPicking = !!p.picking;  // back from its file picker: nothing to report
+        setPeerPicking(p, '');
+        resetHandshake(p);
+        Object.assign(p, { slot: m.slot, present: true, ready: false, greeting: { same: !!known, wasPicking } });
+        peers.set(id, p);
+        return startHandshake(p);
+      }
       case 'error':
         // Unknown, expired or full session: start a fresh one instead
         intentionalClose = true;
-        failActive('Session ended');
-        peerId = ''; peerInstance = '';
+        forgetAll('Session ended');
         toast(m.message || 'Error', true);
         session = null;
         history.replaceState(null, '', location.pathname);
@@ -556,64 +603,129 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     }
   }
 
-  function onPeerMessage(m) {
+  let helloAt = 0;
+  const sendOptions = () => inClear({ type: 'options', group: wantGroup, e2e: !!keyText });
+
+  async function onOptions(m) {
+    group = m.group; e2eSession = !!m.e2e;
+    if (!inGroup()) {
+      for (const x of shares) x.all = false;  // offered to the group, not to whoever may come later
+      const stays = all().find((p) => p.present) || all().find((p) => p.shown) || all()[0];
+      for (const p of all()) if (p !== stays) forget(p, 'The other device left');
+      targets = null;
+    }
+    for (const p of peers.values()) if (p.present && !p.ready && p.mode) await onMode(p, p.mode);
+    showState();
+    renderAll();
+  }
+
+  // A device (or our own connection) dropped: its transfers wait, data, files and
+  // writers are kept. `report`: tell the user, unless its file picker explains it.
+  function peerGone(p, report) {
+    p.present = p.ready = false;
+    resetHandshake(p);
+    pauseActive(p);
+    const lost = () => {
+      const was = p.shown;
+      setPeerPicking(p, ''); p.shown = false; showState();
+      if (report && was) toast(inGroup() ? nameOf(p) + ' disconnected' : 'Device disconnected — waiting for it to come back', true);
+    };
+    // Phones usually lose the connection while their file picker is open.
+    // That's not the device going away: keep showing it and wait.
+    if (report && p.picking) p.grace = setTimeout(lost, PICK_GRACE); else lost();
+    showState();
+  }
+
+  function forget(p, reason) {
+    failActive(reason, p);
+    clearTimeout(p.grace);
+    peers.delete(p.id);
+  }
+  function forgetAll(reason) {
+    for (const x of shares) x.all = false;
+    for (const p of all()) { p.present = p.ready = false; resetHandshake(p); forget(p, reason); }
+    targets = null; group = 'pair'; e2eSession = false; owner = false;
+    showState();
+    renderAll();
+  }
+
+  // Our transfer to p with this id, if there is one.
+  const outTo = (p, id) => { const t = outgoing.get(id); return t && t.peer === p ? t : null; };
+
+  function onPeerMessage(p, m) {
     switch (m.type) {
-      case 'picking': setPeerPicking(!!m.active, m.what); break;
+      case 'picking': setPeerPicking(p, !m.active ? '' : m.what === 'save' ? 'Choosing where to save…' : 'Choosing files…'); break;
       case 'info':
-        $('peerName').textContent = String(m.name || 'Device').slice(0, 40);
+        p.name = String(m.name || 'Device').slice(0, 40);
         if (m.instance) {
-          if (peerInstance && m.instance !== peerInstance) peerReloaded();
-          peerInstance = String(m.instance);
+          if (p.instance && m.instance !== p.instance) peerReloaded(p);
+          p.instance = String(m.instance);
         }
+        if (p.announce) toast(nameOf(p) + ' ' + p.announce);
+        p.announce = '';
+        showState();
+        renderAll();
         break;
-      case 'offer': addIncoming(m); break;
-      case 'accept': onAccepted(m); break;
-      case 'decline': { const t = outgoing.get(m.id); if (t && t.state === 'offered') endOut(t, 'declined'); break; }
-      case 'cancel': onCancel(m); break;
-      case 'ack': { const t = outgoing.get(m.id); if (t && (t.state === 'sending' || t.state === 'finishing')) { t.acked = Math.min(t.size, Math.max(t.acked, +m.bytes || 0)); render(t); kickPump(); } break; }
-      case 'eof': onEof(m); break;
-      case 'done': { const t = outgoing.get(m.id); if (t && OUT_ACTIVE.includes(t.state)) { t.acked = t.size; endOut(t, 'done'); } break; }
+      case 'offer': addIncoming(p, m); break;
+      case 'accept': onAccepted(p, m); break;
+      case 'decline': { const t = outTo(p, m.id); if (t && t.state === 'offered') endOut(t, 'declined'); break; }
+      case 'cancel': onCancel(p, m); break;
+      case 'ack': { const t = outTo(p, m.id); if (t && (t.state === 'sending' || t.state === 'finishing')) { t.acked = Math.min(t.size, Math.max(t.acked, +m.bytes || 0)); render(t); kickPump(p); } break; }
+      case 'eof': onEof(p, m); break;
+      case 'done': { const t = outTo(p, m.id); if (t && OUT_ACTIVE.includes(t.state)) { t.acked = t.size; endOut(t, 'done'); } break; }
     }
   }
 
   // ---------- encryption handshake ----------
-  // When the other device connects, each side says whether it encrypts and, if
+  // When another device connects, each side says whether it encrypts and, if
   // so, adds a key check: a box only a device with the same key can open. A
   // device without the key is asked for it; until both agree, nothing else is
   // exchanged. An encrypting device never falls back to plaintext.
-  async function startHandshake() {
-    if (keyText && !E2E.available) { setPill('off', 'Encrypted session: needs HTTPS'); return; }
-    chan = keyText ? await E2E.channel(keyText, session, clientId, peerId) : null;
-    toServer({ type: 'mode', e2e: !!chan, check: chan ? await chan.makeCheck() : '' });
-    if (peerMode) await onMode(peerMode);
+  async function startHandshake(p) {
+    if (keyText && !E2E.available) { p.note = NEEDS_HTTPS; showState(); return; }
+    p.chan = keyText ? await E2E.channel(keyText, session, myId, p.id) : null;
+    inClear({ type: 'mode', e2e: !!p.chan, check: p.chan ? await p.chan.makeCheck() : '' }, p);
+    if (p.mode) await onMode(p, p.mode);
+    showState();
   }
 
-  async function onMode(m) {
-    peerMode = m;
-    if (peerConnected || !peerId || (keyText && !chan)) return;  // done, or our own half isn't ready
-    if (m.e2e && !keyText) return askForKey('');
-    if (!m.e2e && !keyText) return peerReady();
-    if (m.e2e && await chan.verifyCheck(m.check)) return peerReady();
-    // We encrypt but the other device can't open our boxes yet.
-    if (keyOwn || !m.e2e) setPill('wait', 'Waiting for the other device to enter the key');
-    else askForKey(KEY_MISMATCH);
+  async function onMode(p, m) {
+    p.mode = m;
+    if (p.ready || (keyText && !p.chan)) return;  // done, or our own half isn't ready
+    if (!keyText && !m.e2e && !e2eSession) return peerReady(p);
+    if (keyText && m.e2e && await p.chan.verifyCheck(m.check)) return peerReady(p);
+    // One of us doesn't have the key (yet). We ask for it, unless it was made here
+    // or we already talk to others, so it's that device's turn.
+    p.note = 'Waiting for the other device to enter the key';
+    if (!keyText && !readyPeers().length) askForKey('');
+    else if (keyText && !keyOwn && m.e2e && !readyPeers().length) askForKey(KEY_MISMATCH);
+    showState();
   }
+  function restartHandshakes() { for (const p of peers.values()) if (p.present && !p.ready) rxQueue = rxQueue.then(() => startHandshake(p)); }
 
-  function peerReady() {
+  function peerReady(p) {
     $('keyDialog').close();
-    setPeer(true);
-    toPeer({ type: 'info', name: deviceName(), instance: instanceId });
-    const g = greeting || {}; greeting = null;
-    if (g.same) { resumeWithPeer(); if (!g.wasPicking && !pickerDropQuiet()) toast('Device reconnected'); } else toast('Device connected');
+    p.ready = p.shown = true; p.note = '';
+    toPeer(p, { type: 'info', name: myName(), instance: instanceId });
+    const g = p.greeting || {}; p.greeting = null;
+    if (picking && !g.same) toPeer(p, { type: 'picking', active: true, what: picking });
+    const quiet = g.same && (g.wasPicking || pickerDropQuiet());
+    if (g.same) resumeWithPeer(p);
+    if (!inGroup()) { if (!quiet) toast(g.same ? 'Device reconnected' : 'Device connected'); }
+    else if (!quiet && performance.now() - helloAt > 1500) p.announce = g.same ? 'is back' : 'joined';  // not for those here before us
+    for (const x of shares) if (x.all && !x.parts.has(p.id)) offerTo(x, p);  // files offered to everyone
     droppedPicking = 0;
+    showState();
   }
 
-  const KEY_MISMATCH = 'This key doesn’t match the other device’s';
-  function resetHandshake() { chan = null; peerMode = null; greeting = null; $('keyDialog').close(); }
+  const KEY_MISMATCH = 'This key doesn’t match the other device’s', NEEDS_HTTPS = 'Encrypted session: needs HTTPS';
+  function resetHandshake(p) {
+    p.chan = p.mode = p.greeting = null; p.note = p.announce = '';
+    if (!all().some((o) => o !== p && o.present && !o.ready && o.mode)) $('keyDialog').close();
+  }
 
   function askForKey(error) {
-    if (!E2E.available) { setPill('off', 'Encrypted session: needs HTTPS'); return; }
-    setPill('wait', 'Enter the key');
+    if (!E2E.available) { for (const p of peers.values()) if (!p.ready) p.note = NEEDS_HTTPS; return; }
     $('keyErr').textContent = error;
     if (!$('keyDialog').open) { $('keyInput').value = ''; $('keyInput').dataset.chars = ''; $('keyDialog').showModal(); }
   }
@@ -622,12 +734,14 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     e.preventDefault();
     const key = E2E.normalizeKey($('keyInput').value);
     if (!key) { $('keyErr').textContent = 'A key has 20 letters and digits'; return; }
-    if (!peerMode || !peerMode.e2e) { $('keyErr').textContent = 'The other device isn’t connected'; return; }
-    const c = await E2E.channel(key, session, clientId, peerId);
-    if (!(await c.verifyCheck(peerMode.check))) { $('keyErr').textContent = KEY_MISMATCH; return; }
+    const checks = all().filter((p) => p.present && p.mode && p.mode.check);
+    if (!checks.length) { $('keyErr').textContent = 'The other device isn’t connected'; return; }
+    let fits = false;  // one device that agrees is enough: the key belongs to the session
+    for (const p of checks) fits = fits || await (await E2E.channel(key, session, myId, p.id)).verifyCheck(p.mode.check);
+    if (!fits) { $('keyErr').textContent = KEY_MISMATCH; return; }
     $('keyDialog').close();
     setKey(key, false);
-    rxQueue = rxQueue.then(startHandshake);  // tell the other device; we're ready once ours checks out too
+    restartHandshakes();  // tell the other devices; we're ready once theirs check out too
   }
 
   // The session's key, kept per session code so a reloaded page still has it.
@@ -658,103 +772,156 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     $('qrSpin').hidden = true;
   }
 
-  // The other device has its file picker open (it says so when the picker opens
+  // Another device has its file picker open (it says so when the picker opens
   // and closes). A connection drop meanwhile is expected and not reported, unless
-  // the device stays away longer than PICK_GRACE.
+  // the device stays away longer than PICK_GRACE. `label`: what to show, '' when closed.
   const PICK_GRACE = 120000;
-  let peerPicking = false, pickGrace = null;
-  let peerPickLabel = 'Choosing files…';
-  function setPeerPicking(on, what) {
-    peerPicking = on;
-    if (on) peerPickLabel = what === 'save' ? 'Choosing where to save…' : 'Choosing files…';
-    clearTimeout(pickGrace); pickGrace = null;
-    if (peerConnected) setPill('on', on ? peerPickLabel : 'Connected');
+  function setPeerPicking(p, label) {
+    p.picking = label;
+    clearTimeout(p.grace); p.grace = null;
+    showState();
   }
 
-  function setPeer(on) {
-    peerConnected = on;
-    if (!on) resetHandshake();
-    document.body.classList.toggle('connected', on);
-    $('lock').hidden = !(on && chan);
-    if (on) setPill('on', peerPicking ? peerPickLabel : 'Connected');
-    else if (ws && ws.readyState === 1 && session) setPill('wait', 'Waiting for device');
-    if (!on) $('peerName').textContent = 'Device';
-    for (const t of outgoing.values()) if (t.state === 'offered') render(t);
+  // Everything about the session and its devices that is on screen.
+  function showState() {
+    const shown = all().filter((p) => p.shown), ready = readyPeers(), body = document.body.classList;
+    body.toggle('connected', shown.length > 0);
+    body.toggle('group', inGroup());
+    body.toggle('invite', group === 'open' && (inviting === null ? owner : inviting));
+    body.toggle('cansend', shown.length > 0 || group === 'open');
+    $('lock').hidden = !(ready.length && keyText);
+    $('peerName').textContent = inGroup() ? `Group of ${shown.length + 1} devices` : shown.length ? shown[0].name : 'Device';
+    $('e2eBox').hidden = !(location.protocol === 'https:' && E2E.available) || (shown.length > 0 && !keyText);
+    $('e2eToggle').disabled = shown.length > 0;
+    $('groupBox').hidden = !owner;
+    $('groupToggle').checked = group === 'open';
+    $('groupHint').textContent = group === 'closed' ? 'Closed: nobody new can join. The devices in the group stay connected.'
+      : 'Up to 10 devices. Everyone can send files to everyone.';
+    $('inviteBtn').hidden = group !== 'open' || !shown.length;
+    $('inviteBtn').textContent = body.contains('invite') ? 'Hide code' : 'Invite';
+    $('transferSub').textContent = inGroup() ? 'Files you pick are offered to the devices you choose. Each one receives them as soon as they accept.'
+      : 'Files you pick are offered to the other device. Each one starts as soon as they accept it.';
+    showDevices();
+    if (!ws || ws.readyState !== 1 || !session) return;  // connect() and socketLost() say what's going on
+    if (shown.length) {
+      const p = shown[0];
+      if (inGroup()) setPill('on', shown.length === 1 ? '1 device connected' : shown.length + ' devices connected');
+      else setPill(p.ready ? 'on' : 'wait', p.picking || 'Connected');
+      return;
+    }
+    const note = all().filter((p) => p.present).map((p) => p.note).find(Boolean) || '';
+    if (note === NEEDS_HTTPS) setPill('off', note);
+    else setPill('wait', $('keyDialog').open ? 'Enter the key' : note || (group === 'open' ? 'Waiting for devices' : 'Waiting for device'));
+  }
+
+  // Group: the list of devices, and the choice whom to send to.
+  let inviting = null;  // QR code shown while connected (null: only on the device that opened the session)
+  const busyWith = (p) => [...outgoing.values(), ...incoming.values()].some((t) => t.peer === p && (t.file ? OUT_ACTIVE : IN_ACTIVE).includes(t.state));
+  function showDevices() {
+    $('devices').hidden = !inGroup();
+    if (document.activeElement !== $('myName')) $('myName').value = myName();
+    // devices that left are listed only while something still waits for them
+    const listed = inGroup() ? all().filter((p) => p.present || p.shown || busyWith(p) || (targets && targets.has(p.id))) : [];
+    $('devList').replaceChildren(...listed.map((p) => {
+      const d = el('div', 'dev' + (p.ready ? ' on' : ''));
+      d.append(el('span', 'dot'), el('b', '', nameOf(p)), el('small', '', p.picking || (p.ready ? '' : p.present ? (p.note ? 'has no key yet' : 'connecting…') : 'away')));
+      return d;
+    }));
+    const choices = listed.filter((p) => p.ready || p.shown || (targets && targets.has(p.id)));
+    $('targets').hidden = choices.length < 2 && !targets;
+    const chip = (label, on, fn) => { const b = el('button', 'chip' + (on ? ' on' : ''), label); b.type = 'button'; b.setAttribute('aria-pressed', on); b.onclick = () => { fn(); showDevices(); }; return b; };
+    $('targets').replaceChildren(el('span', '', 'Send to'), chip('Everyone', !targets, () => { targets = null; }),
+      ...choices.map((p) => chip(nameOf(p), !!targets && targets.has(p.id), () => {
+        const next = new Set(targets || []);
+        if (!next.delete(p.id)) next.add(p.id);
+        targets = next.size ? next : null;
+      })));
   }
 
   // Final states: done, declined, cancelled, failed (with t.error).
   // (a transfer that has ended stays as it ended)
-  function endOut(t, state, error) { if (!OUT_ACTIVE.includes(t.state)) return; t.state = state; t.paused = false; t.error = error; render(t); kickPump(); }
+  function endOut(t, state, error) { if (!OUT_ACTIVE.includes(t.state)) return; t.state = state; t.paused = false; t.error = error; render(t); kickPump(t.peer); }
   function endIn(t, state, error) { if (!IN_ACTIVE.includes(t.state)) return; abortWriter(t); t.state = state; t.paused = false; t.error = error; render(t); }
 
-  function failActive(reason) {
-    for (const t of outgoing.values()) if (OUT_ACTIVE.includes(t.state)) endOut(t, 'failed', reason);
-    for (const t of incoming.values()) if (IN_ACTIVE.includes(t.state)) endIn(t, 'failed', reason);
-    sendQueue.length = 0;
+  // Transfers with p, or all of them.
+  function failActive(reason, p) {
+    for (const t of outgoing.values()) if (!p || t.peer === p) endOut(t, 'failed', reason);
+    for (const t of incoming.values()) if (!p || t.peer === p) endIn(t, 'failed', reason);
   }
 
-  // A connection dropped: running transfers wait (data, files and writers are kept).
-  function pauseActive() {
-    for (const t of outgoing.values())
-      if (t.state === 'sending' || t.state === 'finishing') { t.paused = true; render(t); }
-    for (const t of incoming.values())
-      if (t.state === 'receiving') { t.paused = true; render(t); }
-    sendQueue.length = 0;
-    kickPump();
+  function pauseActive(p) {
+    for (const t of outgoing.values()) if (t.peer === p && OUT_ACTIVE.includes(t.state)) { t.paused = t.state !== 'offered'; render(t); }
+    for (const t of incoming.values()) if (t.peer === p && t.state === 'receiving') { t.paused = true; render(t); }
+    p.queue.length = 0;
+    kickPump(p);
   }
 
   // The other device's page was reloaded: it kept its place in the session but
   // lost its files and partial downloads, so transfers with it can't continue.
-  function peerReloaded() {
-    const why = 'The other device reloaded the page';
-    for (const t of outgoing.values()) if (t.state === 'sending' || t.state === 'finishing') endOut(t, 'failed', why);
-    for (const t of incoming.values()) if (t.peer === peerId && IN_ACTIVE.includes(t.state)) endIn(t, 'failed', why);
+  function peerReloaded(p) {
+    const why = (inGroup() ? nameOf(p) : 'The other device') + ' reloaded the page';
+    for (const t of outgoing.values()) if (t.peer === p && (t.state === 'sending' || t.state === 'finishing')) {
+      endOut(t, 'failed', why);
+      if (t.share.all) offerTo(t.share, p);  // still on offer to everyone, so also to them
+    }
+    for (const t of incoming.values()) if (t.peer === p) endIn(t, 'failed', why);
   }
 
   // The same device is back. Messages may have been lost in the gap, so each side
   // repeats what matters; duplicates are ignored. Receivers say where to continue.
-  function resumeWithPeer() {
+  function resumeWithPeer(p) {
     for (const t of outgoing.values()) {
+      if (t.peer !== p) continue;
       if (t.state === 'offered') sendOffer(t);
-      else if (t.state === 'cancelled') toPeer({ type: 'cancel', id: t.id, from: 'sender' });
+      else if (t.state === 'cancelled') toPeer(p, { type: 'cancel', id: t.id, from: 'sender' });
     }
     for (const t of incoming.values()) {
-      if (t.peer !== peerId) continue;
+      if (t.peer !== p) continue;
       if (t.state === 'receiving') {
         t.paused = false; t.lastAck = t.received;
         t.started = performance.now(); t.base = t.received;
         if (t.received > 0) resumes++;
-        toPeer({ type: 'accept', id: t.id, offset: t.received });
+        toPeer(p, { type: 'accept', id: t.id, offset: t.received });
         render(t);
-      } else if (t.state === 'declined') toPeer({ type: 'decline', id: t.id });
-      else if (t.state === 'cancelled' || t.state === 'failed') toPeer({ type: 'cancel', id: t.id, from: 'receiver', reason: t.error });
-      else if (t.state === 'done') toPeer({ type: 'done', id: t.id });
+      } else if (t.state === 'declined') toPeer(p, { type: 'decline', id: t.id });
+      else if (t.state === 'cancelled' || t.state === 'failed') toPeer(p, { type: 'cancel', id: t.id, from: 'receiver', reason: t.error });
+      else if (t.state === 'done') toPeer(p, { type: 'done', id: t.id });
     }
   }
 
   // ---------- sending ----------
   function offerFiles(files) {
     if (!files.length) return;
-    if (!peerConnected && !peerId) { toast('Connect a device first', true); return; }
+    // In a group, "everyone" includes devices that join later: see peerReady().
+    const everyone = inGroup() && !targets;
+    const to = targets ? all().filter((p) => targets.has(p.id)) : inGroup() ? readyPeers() : all();
+    if (!to.length && !everyone) { toast('Connect a device first', true); return; }
     // Picked while the connection is briefly down (phones often drop it while
     // the file picker is open): offered as soon as the other device is back.
-    if (!peerConnected && !pickerDropQuiet()) toast('Reconnecting — the files will be offered when the other device is back');
+    if (!inGroup() && !to[0].ready && !pickerDropQuiet()) toast('Reconnecting — the files will be offered when the other device is back');
     for (const file of files) {
-      const t = { id: nextId++, file, name: file.name, size: file.size, sent: 0, acked: 0, crcs: [], state: 'offered', started: 0, base: 0, paused: false };
-      outgoing.set(t.id, t);
-      createRow(t, false);
-      render(t);
-      sendOffer(t);
+      const x = { file, name: file.name, size: file.size, all: everyone, parts: new Map() };
+      shares.push(x);
+      createRow(x, false);
+      render(x);
+      for (const p of to) offerTo(x, p);
     }
   }
-  const sendOffer = (t) => toPeer({ type: 'offer', id: t.id, name: t.name, size: t.size, mime: t.file.type || '' });
+  function offerTo(x, p) {
+    const t = { id: nextId++, share: x, peer: p, file: x.file, name: x.name, size: x.size, sent: 0, acked: 0, crcs: [], state: 'offered', started: 0, base: 0, paused: false };
+    outgoing.set(t.id, t);
+    x.parts.set(p.id, t);
+    render(t);
+    sendOffer(t);
+  }
+  const sendOffer = (t) => toPeer(t.peer, { type: 'offer', id: t.id, name: t.name, size: t.size, mime: t.file.type || '' });
 
   // "accept" starts a transfer, or continues it from `offset` after a reconnect.
-  async function onAccepted(m) {
-    const t = outgoing.get(m.id);
+  function onAccepted(p, m) {
+    const t = outTo(p, m.id);
     if (!t || t.state === 'cancelled' || t.state === 'failed') {
       // unknown here (e.g. we reloaded) or over: don't leave the receiver waiting
-      toPeer({ type: 'cancel', id: m.id, from: 'sender' });
+      toPeer(p, { type: 'cancel', id: m.id, from: 'sender' });
       return;
     }
     if (!OUT_ACTIVE.includes(t.state)) return;
@@ -763,23 +930,28 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     t.started = performance.now();
     t.state = 'sending'; t.paused = false;
     render(t);
-    if (!sendQueue.includes(t)) sendQueue.push(t);
-    kickPump();
-    pump();
+    if (!p.queue.includes(t)) p.queue.push(t);
+    kickPump(p);
+    pump(p);
   }
 
-  async function pump() {
-    if (pumping) return;
-    pumping = true;
+  // Sends the accepted files, one after the other. Each device has its own pump,
+  // so nobody waits for a slower one. The pump waits for acknowledgements by
+  // message, not by timer: browsers throttle timers in background tabs to about
+  // one per second (or minute).
+  function kickPump(p) { const w = p.wake; p.wake = null; if (w) w(); }
+  async function pump(p) {
+    if (p.pumping) return;
+    p.pumping = true;
     try {
-      while (sendQueue.length) {
-        const t = sendQueue[0];
+      while (p.queue.length) {
+        const t = p.queue[0];
         while (t.state === 'sending' && !t.paused && t.sent < t.size) {
           const sock = ws;
           if (!sock || sock.readyState !== 1) return;  // resumes after reconnecting
-          if (t.sent - t.acked >= MAX_INFLIGHT) {
+          if (t.sent - t.acked >= (inGroup() ? GROUP_INFLIGHT : MAX_INFLIGHT)) {
             // woken by the next ack; the timer is only a safety net
-            await Promise.race([pumpWait(), sleep(1000)]);
+            await Promise.race([new Promise((go) => { p.wake = go; }), sleep(1000)]);
             continue;
           }
           const start = t.sent, end = Math.min(start + CHUNK, t.size);
@@ -788,39 +960,43 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
           dv.setUint32(4, Math.floor(start / 4294967296));
           dv.setUint32(8, start >>> 0);
           // read the chunk (and seal it, with encryption), noting its checksum
-          const c = chan;
+          const c = p.chan;
           let data, box;
           try {
             data = new Uint8Array(await t.file.slice(start, end).arrayBuffer());
             if (keyText) box = await c.sealChunk(hdr, data);
-          } catch (_) { endOut(t, 'failed', 'Could not read file'); toPeer({ type: 'cancel', id: t.id, from: 'sender' }); break; }
-          if (c !== chan || ws !== sock || t.sent !== start || t.state !== 'sending' || t.paused) continue;  // changed meanwhile
+          } catch (_) { endOut(t, 'failed', 'Could not read file'); toPeer(p, { type: 'cancel', id: t.id, from: 'sender' }); break; }
+          if (c !== p.chan || ws !== sock || t.sent !== start || t.state !== 'sending' || t.paused) continue;  // changed meanwhile
           t.crcs[start / CHUNK] = Check.crc32(data);
-          wire(keyText ? box : data, hdr);
+          wire(p, keyText ? box : data, hdr);
           t.sent = end;
           render(t);
         }
-        if (t.state === 'sending' && !t.paused && t.sent >= t.size) { toPeer({ type: 'eof', id: t.id, crc: Check.fingerprint(t.crcs, t.size) }); t.state = 'finishing'; }
+        if (t.state === 'sending' && !t.paused && t.sent >= t.size) { toPeer(p, { type: 'eof', id: t.id, crc: Check.fingerprint(t.crcs, t.size) }); t.state = 'finishing'; }
         render(t);
-        const qi = sendQueue.indexOf(t);
-        if (qi >= 0) sendQueue.splice(qi, 1);
+        const qi = p.queue.indexOf(t);
+        if (qi >= 0) p.queue.splice(qi, 1);
       }
-    } finally { pumping = false; }
+    } finally { p.pumping = false; }
   }
 
-  function cancelOutgoing(t) {
-    if (!OUT_ACTIVE.includes(t.state)) return;
-    endOut(t, 'cancelled');
-    toPeer({ type: 'cancel', id: t.id, from: 'sender' });
+  // Withdraws a file: from the devices that don't have it yet, and from those yet to join.
+  function cancelShare(x) {
+    x.all = false;
+    for (const t of x.parts.values()) if (OUT_ACTIVE.includes(t.state)) {
+      endOut(t, 'cancelled');
+      toPeer(t.peer, { type: 'cancel', id: t.id, from: 'sender' });
+    }
+    render(x);
   }
 
   // ---------- receiving ----------
-  function addIncoming(m) {
+  function addIncoming(p, m) {
     const id = m.id >>> 0;
-    if (incoming.has(inKey(id))) return;
-    const t = { id, peer: peerId, name: String(m.name || 'file').slice(0, 255), size: Math.max(0, +m.size || 0), mime: String(m.mime || ''),
+    if (incoming.has(inKey(p, id))) return;
+    const t = { id, peer: p, name: String(m.name || 'file').slice(0, 255), size: Math.max(0, +m.size || 0), mime: String(m.mime || ''),
                 received: 0, lastAck: 0, crcs: [], checked: 0, state: 'offered', writer: null, chain: Promise.resolve(), started: 0, base: 0, paused: false };
-    incoming.set(inKey(id), t);
+    incoming.set(inKey(p, id), t);
     createRow(t, true);
     render(t);
     if (document.hidden && 'vibrate' in navigator) try { navigator.vibrate(80); } catch (_) {}
@@ -855,8 +1031,8 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     t.state = 'receiving'; t.started = performance.now();
     // if the connection dropped while the save dialog was open, accepting is
     // repeated when the other device is back (see resumeWithPeer)
-    t.paused = !peerConnected;
-    toPeer({ type: 'accept', id: t.id, offset: 0 });
+    t.paused = !t.peer.ready;
+    toPeer(t.peer, { type: 'accept', id: t.id, offset: 0 });
     render(t);
   }
 
@@ -992,8 +1168,8 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   }
 
   function declineIncoming(t) {
-    if (t.state === 'offered' || t.state === 'saving') { endIn(t, 'declined'); toPeer({ type: 'decline', id: t.id }); }
-    else if (t.state === 'receiving' || t.state === 'checking') { endIn(t, 'cancelled'); toPeer({ type: 'cancel', id: t.id, from: 'receiver' }); }
+    if (t.state === 'offered' || t.state === 'saving') { endIn(t, 'declined'); toPeer(t.peer, { type: 'decline', id: t.id }); }
+    else if (t.state === 'receiving' || t.state === 'checking') { endIn(t, 'cancelled'); toPeer(t.peer, { type: 'cancel', id: t.id, from: 'receiver' }); }
   }
 
   function abortWriter(t) {
@@ -1001,12 +1177,12 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   }
 
   function ack(t, bytes) {
-    if (bytes - t.lastAck >= ACK_EVERY || bytes === t.size) { t.lastAck = bytes; toPeer({ type: 'ack', id: t.id, bytes }); }
+    if (bytes - t.lastAck >= ACK_EVERY || bytes === t.size) { t.lastAck = bytes; toPeer(t.peer, { type: 'ack', id: t.id, bytes }); }
   }
 
-  function onChunk(header, data) {  // data: the plaintext, opened by receive() if encrypted
+  function onChunk(p, header, data) {  // data: the plaintext, opened by receive() if encrypted
     const dv = new DataView(header.buffer, header.byteOffset, HDR);
-    const t = incoming.get(inKey(dv.getUint32(0)));
+    const t = incoming.get(inKey(p, dv.getUint32(0)));
     if (!t || t.state !== 'receiving' || t.paused) return;
     // Only the next expected bytes are used; anything else is left over from
     // before a reconnect and the sender is already re-sending from t.received.
@@ -1026,13 +1202,13 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   function fail(t, reason) {
     if (t.state !== 'receiving' && t.state !== 'checking') return;
     endIn(t, 'failed', reason);
-    toPeer({ type: 'cancel', id: t.id, from: 'receiver', reason });
+    toPeer(t.peer, { type: 'cancel', id: t.id, from: 'receiver', reason });
   }
 
   // All data is in: check it, finish the file, read it back where possible and
   // check that too. Only then is the file reported as received.
-  function onEof(m) {
-    const t = incoming.get(inKey(m.id));
+  function onEof(p, m) {
+    const t = incoming.get(inKey(p, m.id));
     if (!t || t.state !== 'receiving') return;
     t.chain.then(async () => {
       // an early "eof" is a leftover from before a reconnect; the resumed stream ends with its own
@@ -1049,7 +1225,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
       }
       if (t.state !== 'checking') return;  // cancelled meanwhile
       if (file) { t.blob = file; t.url = URL.createObjectURL(file); download(t); }
-      toPeer({ type: 'done', id: t.id });
+      toPeer(p, { type: 'done', id: t.id });
       endIn(t, 'done');
     }).catch(() => fail(t, 'Could not save file'));
   }
@@ -1080,12 +1256,12 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     document.body.appendChild(a); a.click(); a.remove();
   }
 
-  function onCancel(m) {
+  function onCancel(p, m) {
     if (m.from === 'sender') {
-      const t = incoming.get(inKey(m.id));
+      const t = incoming.get(inKey(p, m.id));
       if (t) endIn(t, 'cancelled');
     } else {
-      const t = outgoing.get(m.id);  // the receiver may say why (e.g. the data was damaged)
+      const t = outTo(p, m.id);  // the receiver may say why (e.g. the data was damaged)
       if (t) m.reason ? endOut(t, 'failed', String(m.reason).slice(0, 80)) : endOut(t, 'cancelled');
     }
   }
@@ -1120,6 +1296,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   }
 
   // ---------- rendering ----------
+  // A row shows a transfer we receive, or a file we share (with a line per device in a group).
   function createRow(t, isIn) {
     const list = $(isIn ? 'inList' : 'outList');
     const empty = list.querySelector('.empty'); if (empty) empty.remove();
@@ -1131,11 +1308,11 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     const name = el('div', 'name', t.name); name.title = t.name;
     const status = el('div', 'status');
     const bar = el('div', 'bar'); const fill = el('i'); bar.appendChild(fill);
-    meta.append(name, status, bar);
+    const parts = el('div', 'parts');
+    meta.append(name, status, bar, parts);
     const actions = el('div', 'actions');
     row.append(icon, meta, actions);
-    row.dataset.id = t.id;
-    t.ui = { row, status, fill, actions, sig: '' };
+    t.ui = { row, status, fill, parts, actions, sig: '' };
     list.prepend(row);
   }
 
@@ -1144,8 +1321,8 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     return s > 0.3 ? fmtSize((bytes - (t.base || 0)) / s) + '/s' : '';
   }
 
-  function setStatus(t, parts, cls) {
-    const s = t.ui.status; s.textContent = '';
+  function setStatus(ui, parts, cls) {
+    const s = ui.status; s.textContent = '';
     parts.filter(Boolean).forEach((p, i) => { const sp = el('span', i === 0 && cls ? cls : '', p); s.appendChild(sp); });
   }
 
@@ -1155,35 +1332,73 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   const dirty = new Set();
   function render(t) {
     if (!dirty.size) requestAnimationFrame(() => { const ts = [...dirty]; dirty.clear(); ts.forEach(draw); updateAcceptAll(); updateWakeLock(); });
-    dirty.add(t);
+    dirty.add(t.share || t);
+  }
+  function renderAll() { for (const x of [...shares, ...incoming.values()]) render(x); }
+
+  function draw(x) {
+    if (!x.parts) drawTransfer(x.ui, x);
+    else if (inGroup() || x.parts.size !== 1) drawShare(x);
+    else drawTransfer(x.ui, [...x.parts.values()][0]);
   }
 
-  function draw(t) {
+  const FINAL = { declined: 'Declined', cancelled: 'Cancelled' };
+  const percent = (t, bytes) => (t.size ? Math.min(100, bytes / t.size * 100) : t.state === 'done' ? 100 : 0);
+
+  function drawTransfer(ui, t) {
     const out = !!t.file, bytes = out ? t.acked : t.state === 'checking' ? t.checked : t.received;
-    t.ui.row.className = 'item ' + (out ? 'outgoing ' : 'incoming ') + t.state + (t.paused ? ' paused' : '');
-    const pct = t.size ? Math.min(100, bytes / t.size * 100) : (t.state === 'done' ? 100 : 0);
-    t.ui.fill.style.width = pct + '%';
+    const them = inGroup() ? nameOf(t.peer) : 'the other device';
+    ui.row.className = 'item ' + (out ? 'outgoing ' : 'incoming ') + t.state + (t.paused ? ' paused' : '');
+    ui.parts.replaceChildren();
+    const pct = percent(t, bytes);
+    ui.fill.style.width = pct + '%';
     const size = fmtSize(t.size), progress = [Math.floor(pct) + '%', fmtSize(bytes) + ' of ' + size];
-    const final = { done: out ? 'Sent' : 'Received', declined: 'Declined', cancelled: 'Cancelled', failed: t.error || 'Failed' }[t.state];
-    if (final) setStatus(t, [final, size], t.state === 'done' ? 'st-done' : 'st-err');
-    else if (t.paused) setStatus(t, ['Paused – waiting for the other device', ...progress], 'st-warn');
-    else if (t.state === 'offered') setStatus(t, [!out ? 'Wants to send you' : peerConnected
+    const from = inGroup() && !out && 'from ' + them;
+    const final = { ...FINAL, done: out ? 'Sent' : 'Received', failed: t.error || 'Failed' }[t.state];
+    if (final) setStatus(ui, [final, size, from], t.state === 'done' ? 'st-done' : 'st-err');
+    else if (t.paused) setStatus(ui, ['Paused – waiting for ' + them, ...progress], 'st-warn');
+    else if (t.state === 'offered') setStatus(ui, [!out ? (inGroup() ? them + ' wants to send you' : 'Wants to send you') : t.peer.ready
       ? 'Waiting for the other device to accept' : 'Waiting for the other device to reconnect', size,
       !out && tooBigForMemory(t) && '⚠ Large for this browser']);
-    else if (t.state === 'saving') setStatus(t, ['Choose where to save…', size]);
-    else if (t.state === 'checking') setStatus(t, ['Checking the file…', Math.floor(pct) + '%']);
-    else if (t.state === 'finishing' && t.acked >= t.size) setStatus(t, ['The other device is checking the file…', size]);
-    else setStatus(t, [...progress, speed(t, bytes)]);  // sending, finishing, receiving
+    else if (t.state === 'saving') setStatus(ui, ['Choose where to save…', size, from]);
+    else if (t.state === 'checking') setStatus(ui, ['Checking the file…', Math.floor(pct) + '%']);
+    else if (t.state === 'finishing' && t.acked >= t.size) setStatus(ui, ['The other device is checking the file…', size]);
+    else setStatus(ui, [...progress, speed(t, bytes), from]);  // sending, finishing, receiving
 
-    const acts = out ? (OUT_ACTIVE.includes(t.state) ? [['Cancel', 'ghost', () => cancelOutgoing(t)]] : [])
+    drawActions(ui, out ? (OUT_ACTIVE.includes(t.state) ? [['Cancel', 'ghost', () => cancelShare(t.share)]] : [])
       : t.state === 'offered' ? [['Decline', 'ghost', () => declineIncoming(t)], ['Accept', 'primary', () => acceptIncoming(t)]]
       : t.state === 'receiving' || t.state === 'checking' ? [['Cancel', 'ghost', () => declineIncoming(t)]]
       : t.state === 'done' ? [...(canOpen(t) ? [['Open', 'ghost', () => openFile(t)]] : []), ...(t.url ? [['Save again', 'ghost', () => download(t)]] : [])]
-      : [];
+      : []);
+  }
+
+  // A file shared in a group: a summary, and a line per device.
+  function drawShare(x) {
+    const ts = [...x.parts.values()], count = (...states) => ts.filter((t) => states.includes(t.state)).length;
+    const going = ts.filter((t) => t.state === 'sending' || t.state === 'finishing'), done = count('done'), open = count('offered');
+    const bytes = going.reduce((n, t) => n + t.acked, done * x.size), total = (going.length + done) * x.size;
+    x.ui.row.className = 'item outgoing' + (going.length ? ' sending' : '') + (going.length && going.every((t) => t.paused) ? ' paused' : '');
+    x.ui.fill.style.width = (total ? bytes / total * 100 : 0) + '%';
+    setStatus(x.ui, [going.length ? 'Sending to ' + going.length : done ? `Sent to ${done} of ${ts.length}` : open ? 'Waiting to be accepted'
+      : x.all ? 'Offered to everyone who joins' : ts.length ? 'Not sent' : 'No longer offered', fmtSize(x.size)],
+      !going.length && done ? 'st-done' : '');
+    x.ui.parts.replaceChildren(...ts.map((t) => {
+      const [text, cls] = t.state === 'done' ? ['received', 'st-done'] : FINAL[t.state] ? [FINAL[t.state].toLowerCase(), 'st-err']
+        : t.state === 'failed' ? [t.error || 'failed', 'st-err'] : t.paused ? ['paused, away · ' + Math.floor(percent(t, t.acked)) + '%', 'st-warn']
+        : t.state === 'offered' ? [t.peer.ready ? 'not accepted yet' : 'away', '']
+        : t.acked >= t.size ? ['checking the file…', ''] : [[Math.floor(percent(t, t.acked)) + '%', speed(t, t.acked)].filter(Boolean).join(' · '), ''];
+      const line = el('div', 'part');
+      line.append(el('b', '', nameOf(t.peer)), el('span', cls, text));
+      return line;
+    }));
+    drawActions(x.ui, x.all ? [['Stop sharing', 'ghost', () => cancelShare(x)]] : going.length || open ? [['Cancel', 'ghost', () => cancelShare(x)]] : []);
+  }
+
+  function drawActions(ui, acts) {
     const sig = acts.map((a) => a[0]).join();
-    if (t.ui.sig !== sig) {  // keep buttons stable across progress updates
-      t.ui.sig = sig;
-      t.ui.actions.replaceChildren(...acts.map(([label, cls, fn]) => btn(label, cls, fn)));
+    if (ui.sig !== sig) {  // keep buttons stable across progress updates
+      ui.sig = sig;
+      ui.actions.replaceChildren(...acts.map(([label, cls, fn]) => btn(label, cls, fn)));
     }
   }
 
@@ -1194,23 +1409,23 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   }
 
   // ---------- UI wiring ----------
-  // Tell the other device while our file picker is open (see setPeerPicking).
+  // Tell the other devices while our file picker is open (see setPeerPicking).
   // `what`: 'open' (choosing files to send) or 'save' (choosing where to save).
-  let picking = false, pickerAway = false, pickDone = null;
+  let picking = '', pickerAway = false, pickDone = null;
   function setPicking(on, what = 'open') {
     clearTimeout(pickDone); pickDone = null;  // a new picker or prompt supersedes a pending "done"
     if (on) pickerAway = false;
     // always (re)announce a start: the other side forgets it when we reconnect
-    if (picking === on && !on) return;
+    if (!picking && !on) return;
     if (picking && !on) pickClosed = performance.now();
-    picking = on;
-    toPeer({ type: 'picking', active: on, what });
+    picking = on ? what : '';
+    for (const p of readyPeers()) toPeer(p, { type: 'picking', active: on, what });
   }
   // Our own connection dropping while our picker is open (or just closed: the drop
   // is often noticed only then) is no news either. Like the other device, which
   // only reports it after PICK_GRACE, say nothing about it until then.
   let pickClosed = -Infinity, droppedPicking = 0;
-  const ownPickerOpen = () => picking || performance.now() - pickClosed < 10000;
+  const ownPickerOpen = () => !!picking || performance.now() - pickClosed < 10000;
   const pickerDropQuiet = () => droppedPicking > 0 && performance.now() - droppedPicking < PICK_GRACE;
 
   // Starting a download may or may not make the browser ask where to save
@@ -1233,7 +1448,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   window.addEventListener('focus', pickerBack);
   document.addEventListener('visibilitychange', () => (document.hidden ? pickerLeft() : pickerBack()));
   const drop = $('drop');
-  ['dragenter', 'dragover'].forEach((ev) => window.addEventListener(ev, (e) => { e.preventDefault(); if (peerConnected) drop.classList.add('over'); }));
+  ['dragenter', 'dragover'].forEach((ev) => window.addEventListener(ev, (e) => { e.preventDefault(); if (document.body.classList.contains('cansend')) drop.classList.add('over'); }));
   ['dragleave', 'dragend'].forEach((ev) => window.addEventListener(ev, (e) => { if (!e.relatedTarget) drop.classList.remove('over'); }));
   window.addEventListener('drop', (e) => {
     e.preventDefault(); drop.classList.remove('over');
@@ -1258,12 +1473,22 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     $('joinCode').value = '';
     leave(code);
   });
-  $('e2eBox').hidden = !(location.protocol === 'https:' && E2E.available);  // offered with HTTPS only
   $('e2eToggle').addEventListener('change', (e) => {
     wantE2E = e.target.checked;
     setKey(wantE2E ? E2E.newKey() : null, true);
-    if (greeting) rxQueue = rxQueue.then(startHandshake);  // a device is already here: start over
+    if (owner) sendOptions();
+    restartHandshakes();  // a device may already be here
   });
+  $('groupToggle').addEventListener('change', (e) => { wantGroup = e.target.checked; sendOptions(); });
+  $('inviteBtn').addEventListener('click', () => { inviting = !document.body.classList.contains('invite'); showState(); });
+  $('myName').addEventListener('change', (e) => {
+    chosenName = e.target.value.trim().slice(0, 40);
+    try { localStorage.setItem('ezxfer-name', chosenName); } catch (_) {}
+    e.target.value = myName();
+    for (const p of readyPeers()) toPeer(p, { type: 'info', name: myName(), instance: instanceId });
+    showState();
+  });
+  $('myName').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
   $('keyForm').addEventListener('submit', submitKey);
   // Shape the key while it's typed or pasted: capitals, and a dash as soon as a group of 5 is complete.
   $('keyInput').addEventListener('input', (e) => {
@@ -1293,11 +1518,12 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
 
   // expose a tiny hook for automated tests
   window.ezxfer = {
-    get session() { return session; }, get url() { return joinUrl; }, get joinLink() { return joinLink; }, get connected() { return peerConnected; },
+    get session() { return session; }, get url() { return joinUrl; }, get joinLink() { return joinLink; }, get connected() { return readyPeers().length > 0; },
     get resumes() { return resumes; }, get connections() { return connections; },
-    get encrypted() { return peerConnected && !!chan; }, get rejected() { return rejected; },
+    get encrypted() { const r = readyPeers(); return r.length > 0 && r.every((p) => !!p.chan); }, get group() { return group; },
+    peers: () => all().map((p) => ({ name: nameOf(p), slot: p.slot, ready: p.ready })), get rejected() { return rejected; },
     transfers: () => [...outgoing.values(), ...incoming.values()].map((t) => ({
-      name: t.name, dir: t.file ? 'out' : 'in', state: t.state, paused: !!t.paused, via: t.via, bytes: t.file ? t.acked : t.received })),
+      name: t.name, peer: t.peer.name, dir: t.file ? 'out' : 'in', state: t.state, paused: !!t.paused, via: t.via, bytes: t.file ? t.acked : t.received })),
     // Simulates a connection that died silently: the socket stays "open" but nothing arrives.
     freezeConnection() { if (ws) ws.onmessage = null; },
     // Simulates losing the network: `abandon` drops the socket without closing it, like a

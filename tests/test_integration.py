@@ -113,7 +113,11 @@ def get(port, path, host="127.0.0.1"):
 
 
 class WS:
-    """Minimal RFC 6455 client."""
+    """Minimal RFC 6455 client. Messages for another device start with its slot
+    (`to`: by default the last device that connected), received ones with the
+    sender's (kept in `sender`); messages from the server start with "{"."""
+
+    to = sender = None
 
     def __init__(self, port, path="/ws", host=None, timeout=10):
         self.sock = connect(port, timeout)
@@ -156,14 +160,23 @@ class WS:
         with self.lock:
             self.sock.sendall(data)
 
+    def send_server(self, s):
+        self.send_raw(self.frame(0x1, s.encode()))
+
+    def options(self, group=False, e2e=False):
+        self.send_server(json.dumps({"type": "options", "group": group, "e2e": e2e}, separators=(",", ":")))
+
+    def _addressed(self, b):
+        return str(self.to or 0).encode() + b
+
     def send_text(self, s):
-        self.send_raw(self.frame(0x1, s.encode() if isinstance(s, str) else s))
+        self.send_raw(self.frame(0x1, self._addressed(s.encode())))
 
     def send_json(self, obj):
         self.send_text(json.dumps(obj))
 
     def send_bin(self, b):
-        self.send_raw(self.frame(0x2, b))
+        self.send_raw(self.frame(0x2, self._addressed(b)))
 
     def _need(self, n):
         while len(self.buf) < n:
@@ -192,15 +205,28 @@ class WS:
         """Next data message as (opcode, payload); returns (8, payload) on close."""
         while True:
             fin, op, payload = self.recv_frame()
-            if op in (0x1, 0x2, 0x8):
+            if op == 0x8 or payload[:1] == b"{":
                 return op, payload
+            if op in (0x1, 0x2):
+                self.sender = int(payload[:1])
+                return op, payload[1:]
             if op == 0x9:
                 self.send_raw(self.frame(0xA, payload))
 
     def recv_json(self):
         op, payload = self.recv()
         assert op == 0x1, (op, payload[:100])
-        return json.loads(payload)
+        msg = json.loads(payload)
+        if msg.get("type") == "peer" and msg["connected"]:
+            self.to = msg["slot"]
+        return msg
+
+    def expect_peer(self, connected, client_id=None):
+        m = self.recv_json()
+        assert m["type"] == "peer" and m["connected"] == connected and re.fullmatch("[0-9a-f]{24}", m["id"]), m
+        if client_id:
+            assert m["id"] == public_id(self.code, client_id), m
+        return m
 
     def expect_closed(self):
         try:
@@ -227,6 +253,20 @@ def test(fn):
     return run
 
 
+def public_id(code, client_id):
+    """How the server names a device to the others (its client id stays secret)."""
+    return hashlib.sha1(f"{code}:{client_id}".encode()).hexdigest()[:24]
+
+
+def join(port, code=None, client_id=None):
+    """Connects and reads "hello" (kept in .hello)."""
+    query = "&".join(q for q in (code and f"s={code}", client_id and f"c={client_id}") if q)
+    w = WS(port, "/ws?" + query)
+    w.hello = w.recv_json()
+    w.code = w.hello.get("session")
+    return w
+
+
 def pair(port):
     a = WS(port)
     ha = a.recv_json()
@@ -234,8 +274,8 @@ def pair(port):
     b = WS(port, "/ws?s=" + ha["session"].lower())  # codes are case-insensitive
     hb = b.recv_json()
     assert hb["type"] == "hello" and hb["session"] == ha["session"], hb
-    assert a.recv_json() == {"type": "peer", "connected": True}
-    assert b.recv_json() == {"type": "peer", "connected": True}
+    a.expect_peer(True)
+    b.expect_peer(True)
     return a, b, ha["session"]
 
 
@@ -332,7 +372,7 @@ def ws_relay_text_and_binary(srv):
 @test
 def ws_fragmented_message(srv):
     a, b, _ = pair(srv.port)
-    a.send_raw(WS.frame(0x2, b"abc", fin=False) + WS.frame(0x0, b"def", fin=False))
+    a.send_raw(WS.frame(0x2, b"1abc", fin=False) + WS.frame(0x0, b"def", fin=False))
     a.send_raw(WS.frame(0x9, b"ping!"))  # control frame interleaved in a fragmented message
     a.send_raw(WS.frame(0x0, b"ghi", fin=True))
     fin, op, payload = a.recv_frame()
@@ -346,10 +386,11 @@ def ws_fragmented_message(srv):
 def ws_app_ping_and_build_id(srv):
     """Pages check their connection with a text ping the server answers itself."""
     a, b, _ = pair(srv.port)
-    a.send_text('{"type":"ping"}')
+    a.send_server('{"type":"ping"}')
     assert a.recv_json() == {"type": "pong"}
-    a.send_text('{"type":"ping", "x":1}')  # anything else is relayed as usual
-    assert b.recv() == (0x1, b'{"type":"ping", "x":1}')
+    a.send_server('{"type":"hello"}')  # anything else without an address goes nowhere
+    a.send_text('{"type":"ping"}')  # with an address, it's for the other device
+    assert b.recv() == (0x1, b'{"type":"ping"}')
     a.close()
     b.close()
     c = WS(srv.port)
@@ -388,17 +429,17 @@ def ws_session_full_and_missing(srv):
 def ws_peer_leave_and_rejoin(srv):
     a, b, code = pair(srv.port)
     a.close()
-    assert b.recv_json() == {"type": "peer", "connected": False}
+    b.expect_peer(False)
     # session survives while one device remains; a new device can join it
     c = WS(srv.port, "/ws?s=" + code)
     assert c.recv_json()["session"] == code
-    assert c.recv_json() == {"type": "peer", "connected": True}
-    assert b.recv_json() == {"type": "peer", "connected": True}
+    c.expect_peer(True)
+    b.expect_peer(True)
     c.send_text("hello again")
     assert b.recv() == (0x1, b"hello again")
     # abrupt disconnect (no close frame) is noticed too
     c.sock.close()
-    assert b.recv_json() == {"type": "peer", "connected": False}
+    b.expect_peer(False)
     b.close()
     # last device gone -> the session waits a while for devices to come back...
     time.sleep(0.3)
@@ -414,31 +455,33 @@ def ws_peer_leave_and_rejoin(srv):
 
 @test
 def ws_peer_ids_and_reconnect_takeover(srv):
-    a = WS(srv.port, "/ws?c=device-A")
-    code = a.recv_json()["session"]
-    b = WS(srv.port, f"/ws?s={code}&c=device_B")
-    b.recv_json()
-    assert a.recv_json() == {"type": "peer", "connected": True, "id": "device_B"}
-    assert b.recv_json() == {"type": "peer", "connected": True, "id": "device-A"}
+    a = join(srv.port, client_id="device-A")
+    code = a.code
+    b = join(srv.port, code, "device_B")
+    assert a.hello["id"] == public_id(code, "device-A") and b.hello["id"] == public_id(code, "device_B")
+    a.expect_peer(True, "device_B")
+    b.expect_peer(True, "device-A")
     # B's network dies silently; the server still thinks the old connection is alive.
-    # A different device is refused, but B coming back takes over its own slot.
-    c = WS(srv.port, f"/ws?s={code}&c=someone-else")
-    assert c.recv_json()["code"] == "full"
-    c.sock.close()
-    b2 = WS(srv.port, f"/ws?s={code}&c=device_B")
-    assert b2.recv_json()["session"] == code
-    assert b2.recv_json() == {"type": "peer", "connected": True, "id": "device-A"}
-    assert a.recv_json() == {"type": "peer", "connected": False}
-    assert a.recv_json() == {"type": "peer", "connected": True, "id": "device_B"}
+    # A different device is refused (also one that uses B's public id, which A knows),
+    # but B coming back takes over its own slot.
+    for other in ("someone-else", b.hello["id"]):
+        c = join(srv.port, code, other)
+        assert c.hello["code"] == "full"
+        c.sock.close()
+    b2 = join(srv.port, code, "device_B")
+    assert b2.hello["session"] == code and b2.hello["slot"] == b.hello["slot"]
+    b2.expect_peer(True, "device-A")
+    a.expect_peer(False, "device_B")
+    a.expect_peer(True, "device_B")
     assert b.expect_closed() == 4001  # the stale connection is closed
     a.send_text("resumed")
     assert b2.recv() == (0x1, b"resumed")
     # invalid ids are ignored (treated as no id)
     a.close()
-    assert b2.recv_json() == {"type": "peer", "connected": False}
+    b2.expect_peer(False)
     d = WS(srv.port, f"/ws?s={code}&c=bad%22id")
     d.recv_json()
-    assert b2.recv_json() == {"type": "peer", "connected": True}
+    b2.expect_peer(True)
     for x in (b2, d):
         x.close()
 
@@ -457,7 +500,7 @@ def ws_both_drop_and_return(srv):
     assert a2.recv_json()["session"] == code
     b2 = WS(srv.port, f"/ws?s={code}&c=two")
     assert b2.recv_json()["session"] == code
-    assert a2.recv_json()["id"] == "two" and b2.recv_json()["id"] == "one"
+    assert a2.recv_json()["id"] == public_id(code, "two") and b2.recv_json()["id"] == public_id(code, "one")
     a2.close()
     b2.close()
 
@@ -491,7 +534,7 @@ def ws_protocol_errors(srv):
     a, b, _ = pair(srv.port)
     a.send_raw(WS.frame(0x1, b"unmasked", mask=False))
     assert a.expect_closed() == 1002
-    assert b.recv_json() == {"type": "peer", "connected": False}
+    b.expect_peer(False)
     b.close()
 
     a, b, _ = pair(srv.port)
@@ -582,11 +625,142 @@ def ws_pipelined_frames_after_handshake(srv):
     key = base64.b64encode(os.urandom(16)).decode()
     s.sendall((f"GET /ws?s={code} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode()
-              + WS.frame(0x1, b"early bird"))
-    assert a.recv_json() == {"type": "peer", "connected": True}
+              + WS.frame(0x1, b"0early bird"))
+    a.expect_peer(True)
     assert a.recv() == (0x1, b"early bird")
     s.close()
     a.close()
+
+
+# ---------------------------------------------------------------- group sessions
+
+def group(port, n):
+    """An open group of n devices, d0 (the owner) to d<n-1>, which all know each other."""
+    devs = [join(port, client_id="d0")]
+    devs[0].options(group=True)
+    assert devs[0].recv_json() == {"type": "options", "group": "open", "e2e": False}
+    for i in range(1, n):
+        new = join(port, devs[0].code, f"d{i}")
+        assert new.hello["group"] == "open" and not new.hello["owner"], new.hello
+        for j, old in enumerate(devs):
+            assert new.expect_peer(True, f"d{j}")["slot"] == old.hello["slot"]
+            assert old.expect_peer(True, f"d{i}")["slot"] == new.hello["slot"]
+        devs.append(new)
+    return devs
+
+
+@test
+def ws_group_everyone_talks_to_everyone(srv):
+    devs = group(srv.port, 10)
+    assert len({d.hello["slot"] for d in devs}) == 10
+    full = join(srv.port, devs[0].code)
+    assert full.hello["code"] == "full" and full.expect_closed() == 4009
+    # every device to every other, text and binary: only the addressee gets it, marked with the sender
+    for a in devs:
+        for b in devs:
+            if a is not b:
+                a.to = b.hello["slot"]
+                a.send_text(f"{a.hello['slot']}>{b.hello['slot']}")
+                a.send_bin(b"\0\xff" + bytes([a.to]))
+    for b in devs:
+        got = {(op, b.sender, p) for op, p in (b.recv() for _ in range(18))}
+        me = b.hello["slot"]
+        assert got == {(1, s, f"{s}>{me}".encode()) for s in range(10) if s != me} | \
+            {(2, s, b"\0\xff" + bytes([me])) for s in range(10) if s != me}, got
+    # to itself, to nobody, without an address: dropped, and the connection lives on
+    for to in (devs[0].hello["slot"], ":", "x", "/"):
+        devs[0].to = to
+        devs[0].send_text("?")
+    devs[0].send_raw(WS.frame(0x1, b""))
+    devs[0].send_server('{"type":"ping"}')
+    assert devs[0].recv_json() == {"type": "pong"}
+    # one leaves: all others hear it, and there's room again
+    devs[4].close()
+    for d in devs[:4] + devs[5:]:
+        d.expect_peer(False, "d4")
+    again = join(srv.port, devs[0].code, "d4")
+    assert again.hello["slot"] == devs[4].hello["slot"], "a returning device gets its slot back"
+    for d in devs + [again]:
+        d.sock.close()
+
+
+@test
+def ws_group_closing(srv):
+    """Only the owner opens and closes the group; closed, it only takes back its own devices."""
+    a, b, c = group(srv.port, 3)
+    code = a.code
+    b.options(group=False)  # not the owner: ignored
+    b.send_server('{"type":"ping"}')
+    assert b.recv_json() == {"type": "pong"}
+    a.options(group=False)
+    for d in (a, b, c):
+        assert d.recv_json() == {"type": "options", "group": "closed", "e2e": False}
+    c.close()
+    a.expect_peer(False), b.expect_peer(False)
+    x = join(srv.port, code, "stranger")
+    assert x.hello["code"] == "closed" and x.expect_closed() == 4009
+    c = join(srv.port, code, "d2")
+    assert c.hello["group"] == "closed"
+    a.expect_peer(True, "d2"), b.expect_peer(True, "d2")
+    # the owner is still the owner after reconnecting
+    a.close()
+    a = join(srv.port, code, "d0")
+    assert a.hello["owner"]
+    a.options(group=True, e2e=True)
+    a.expect_peer(True), a.expect_peer(True)
+    assert a.recv_json() == {"type": "options", "group": "open", "e2e": True}
+    x = join(srv.port, code, "stranger")
+    assert x.hello["group"] == "open" and x.hello["e2e"], x.hello
+    for d in (a, b, c, x):
+        d.close()
+    # with two devices, closing makes it an ordinary session for two again
+    a, b = group(srv.port, 2)
+    a.options()
+    assert a.recv_json()["group"] == "pair"
+    x = join(srv.port, a.code)
+    assert x.hello["code"] == "full"
+    for d in (a, b, x):
+        d.close()
+
+
+@test
+def ws_group_slots_are_recycled(srv):
+    """Many devices may come and go; a slot is reused as late as possible."""
+    a, b = group(srv.port, 2)
+    slots = []
+    for i in range(20):
+        x = join(srv.port, a.code, f"guest{i}")
+        slots.append(x.hello["slot"])
+        x.sock.close()
+        a.expect_peer(True), a.expect_peer(False)
+    own = {a.hello["slot"], b.hello["slot"]}
+    assert not own & set(slots) and all(len(set(slots[i:i + 8])) == 8 for i in range(12)), slots
+    a.close()
+    b.close()
+
+
+@test
+def ws_group_slow_device_does_not_stall_others(srv):
+    """One device stops reading while the owner sends to all: the others still get everything."""
+    a, b, c = group(srv.port, 3)
+    data = os.urandom(1 << 20)
+    for i in range(60):
+        if i < 16:  # what pages keep in flight at most, from several senders
+            a.to = c.hello["slot"]
+            a.send_bin(data)
+        a.to = b.hello["slot"]
+        a.send_bin(data)
+        b_got = b.recv()
+        while b_got[0] == 1:
+            b_got = b.recv()
+        assert b_got == (2, data)
+    for _ in range(16):  # and nothing was lost for the slow one
+        got = c.recv()
+        while got[0] == 1:
+            got = c.recv()
+        assert got == (2, data)
+    for d in (a, b, c):
+        d.close()
 
 
 # ---------------------------------------------------------------- TLS only

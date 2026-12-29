@@ -125,8 +125,8 @@ const recordFrames = () => {
     const has = (hay, n) => { outer: for (let i = 0; i + n.length <= hay.length; i++) { for (let j = 0; j < n.length; j++) if (hay[i + j] !== n[j]) continue outer; return true; } return false; };
     return needles.filter((s) => bytes.some((b) => has(b, new TextEncoder().encode(s))));
   };
-  // What the page put on the wire: text frame types, and binary frame sizes.
-  window.__sent = async () => (await Promise.all(window.__frames.out)).map((f) => (typeof f === 'string' ? JSON.parse(f).type : f.byteLength));
+  // What the page put on the wire (after the receiver's slot): text frame types, and binary frame sizes.
+  window.__sent = async () => (await Promise.all(window.__frames.out)).map((f) => (typeof f === 'string' ? JSON.parse(f.replace(/^\d/, '')).type : f.byteLength));
 };
 
 // Decodes the page's QR code image, as a phone camera would.
@@ -232,7 +232,7 @@ try {
   ok(`desktop -> phone 9 MB transfer (${phoneVia}), bytes identical`, `${Date.now() - t0} ms`);
 
   // A file of many GB that could only be kept in memory: warned about before accepting.
-  await B.evaluate(() => window.__sock.onmessage({ data: JSON.stringify({ type: 'offer', id: 4711, name: 'huge.mov', size: 9.2e9, mime: 'video/quicktime' }) }));
+  await B.evaluate(() => window.__sock.onmessage({ data: window.ezxfer.peers()[0].slot + JSON.stringify({ type: 'offer', id: 4711, name: 'huge.mov', size: 9.2e9, mime: 'video/quicktime' }) }));
   const huge = row(B, 'inList', 'huge.mov');
   await huge.locator('.status', { hasText: 'Wants to send you' }).waitFor();
   assert((await huge.locator('.status').textContent()).includes('Large for this browser') === !TLS, 'warning only where memory is the only way');
@@ -727,10 +727,10 @@ try {
       assert(leaks.length === 0, 'found on the wire: ' + leaks);
       const sent = await pg.evaluate(() => window.__sent());
       const types = new Set(sent.filter((t) => typeof t === 'string'));
-      assert([...types].every((t) => ['sealed', 'mode', 'ping'].includes(t)), 'text frames: ' + [...types]);
-      // chunks: header + 1 MB + 28 bytes of nonce and tag
+      assert([...types].every((t) => ['sealed', 'mode', 'ping', 'options'].includes(t)), 'text frames: ' + [...types]);
+      // chunks: slot + header + 1 MB + 28 bytes of nonce and tag
       const chunks = sent.filter((t) => typeof t === 'number');
-      assert(chunks.length >= 2 && chunks.includes(12 + 1024 * 1024 + 28), 'sealed chunk sizes: ' + chunks);
+      assert(chunks.length >= 2 && chunks.includes(1 + 12 + 1024 * 1024 + 28), 'sealed chunk sizes: ' + chunks);
       assert(!pg.urls.some((u) => u.includes(key.replace(/-/g, ''))), 'the key never went to the server');
     }
     ok('files sent both ways arrive intact; the wire carries only sealed boxes, no names, contents or key');
@@ -741,10 +741,11 @@ try {
     const before = await P.evaluate(() => window.ezxfer.rejected);
     await P.evaluate((ownBox) => {
       const deliver = (data) => window.__sock.onmessage({ data });
-      deliver(JSON.stringify({ type: 'offer', id: 4242, name: 'injected.exe', size: 10, mime: '' }));
-      deliver(JSON.stringify({ type: 'sealed', box: btoa('x'.repeat(64)) }));
-      deliver(ownBox);
-      deliver(new Uint8Array(12 + 100).buffer);
+      const slot = window.ezxfer.peers()[0].slot;  // as if from the other device
+      deliver(slot + JSON.stringify({ type: 'offer', id: 4242, name: 'injected.exe', size: 10, mime: '' }));
+      deliver(slot + JSON.stringify({ type: 'sealed', box: btoa('x'.repeat(64)) }));
+      deliver(slot + ownBox.slice(1));
+      deliver(new Uint8Array(1 + 12 + 100).fill(48 + slot, 0, 1).buffer);
     }, own);
     await P.waitForFunction((b) => window.ezxfer.rejected >= b + 4, before);
     assert(!(await P.evaluate(() => window.ezxfer.transfers().some((t) => t.name === 'injected.exe'))), 'no injected offer');

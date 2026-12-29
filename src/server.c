@@ -2,6 +2,7 @@
 #include "server.h"
 #include "proto.h"
 #include "redirect.h"
+#include "sha1.h"
 #include "tls.h"
 #include "index_html.h"
 #include "check_js.h"
@@ -36,13 +37,19 @@
 #define MAX_SESSIONS 256
 #define HTTP_MAX_HEAD 16384
 #define WS_MAX_MSG ((size_t)4 << 20)       /* largest relayed message */
-#define OUT_HIGH_WATER ((size_t)4 << 20)   /* stop reading from a peer above this */
+#define MAX_DEVICES 10                     /* per group session (slots are one digit) */
+/* Stop reading from a session's devices while one has more than this unsent.
+ * In a group that would make a slow device hold up all others, so the limit is
+ * only a safety net there: the pages keep at most 4 MB per sender in flight. */
+#define OUT_HIGH_WATER ((size_t)4 << 20)
+#define OUT_HIGH_WATER_GROUP ((size_t)40 << 20)
 #define READ_CHUNK 65536
 #define HTTP_TIMEOUT 15
 #define WS_PING_INTERVAL 20
 #define WS_TIMEOUT 60
 #define CODE_LEN 6
 #define APP_PING "{\"type\":\"ping\"}"
+#define APP_OPTIONS "{\"type\":\"options\","
 
 static const char CODE_ALPHABET[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -69,13 +76,26 @@ typedef struct conn {
     struct session *sess;
     time_t last_rx, last_ping, created;
     char addr[64];
-    char cid[65]; /* client id chosen by the page; lets a device reclaim its slot */
+    int slot;     /* our place in the session */
+    char id[25];  /* what the other devices know us by, see public_id() */
 } conn;
+
+/* Who may join. A closed group only takes back devices that were in it. */
+enum { PAIR, GROUP_OPEN, GROUP_CLOSED };
+static const char *const GROUP_NAMES[] = {"pair", "open", "closed"};
 
 typedef struct session {
     char code[CODE_LEN + 1];
-    conn *peer[2];
-    time_t empty_since; /* both devices gone: kept for cfg->session_timeout seconds */
+    int group;      /* PAIR, ... */
+    int e2e;        /* the devices need a key (only a hint: they check it themselves) */
+    char owner[25]; /* id of the device that opened the session and sets the above */
+    struct {
+        conn *c;     /* NULL while the device is away */
+        char id[25]; /* kept, so a device that returns gets its slot back */
+        time_t left;
+    } dev[MAX_DEVICES];
+    int last_slot;      /* most recently assigned */
+    time_t empty_since; /* all devices gone: kept for cfg->session_timeout seconds */
 } session;
 
 static const server_config *g_cfg;
@@ -248,7 +268,41 @@ static session *session_find(const char *code)
 
 static void session_destroy(session *s);
 
-static int session_empty(const session *s) { return !s->peer[0] && !s->peer[1]; }
+static int session_count(const session *s) /* connected devices */
+{
+    int n = 0;
+    for (int i = 0; i < MAX_DEVICES; i++)
+        n += s->dev[i].c != NULL;
+    return n;
+}
+
+static int session_empty(const session *s) { return session_count(s) == 0; }
+
+static int session_slot_of(const session *s, const char *id)
+{
+    for (int i = 0; i < MAX_DEVICES; i++)
+        if (strcmp(s->dev[i].id, id) == 0)
+            return i;
+    return -1;
+}
+
+/* A slot for a new device: a never-used one, else that of the device gone
+ * longest. Goes round, so messages still under way to a device that just left
+ * don't reach its successor. -1 if everyone is here. */
+static int session_free_slot(const session *s)
+{
+    int best = -1;
+    for (int k = 1; k <= MAX_DEVICES; k++) {
+        int i = (s->last_slot + k) % MAX_DEVICES;
+        if (s->dev[i].c)
+            continue;
+        if (!s->dev[i].id[0])
+            return i;
+        if (best < 0 || s->dev[i].left < s->dev[best].left)
+            best = i;
+    }
+    return best;
+}
 
 static session *session_create(void)
 {
@@ -276,6 +330,7 @@ static session *session_create(void)
             s->code[i] = CODE_ALPHABET[r[i] % (sizeof CODE_ALPHABET - 1)];
         s->code[CODE_LEN] = '\0';
     } while (session_find(s->code));
+    s->last_slot = MAX_DEVICES - 1;
     g_sessions[slot] = s;
     return s;
 }
@@ -287,13 +342,6 @@ static void session_destroy(session *s)
             g_sessions[i] = NULL;
     logf_("session %s closed", s->code);
     free(s);
-}
-
-static conn *session_peer(const conn *c)
-{
-    if (!c->sess)
-        return NULL;
-    return c->sess->peer[0] == c ? c->sess->peer[1] : c->sess->peer[0];
 }
 
 /* ---------------- output ---------------- */
@@ -355,22 +403,39 @@ static void http_error(conn *c, int status, const char *reason)
 
 /* ---------------- connection lifecycle ---------------- */
 
-/* Removes c from its session and tells the other device. An empty session is
+/* Sends a server message to every device in the session except `except`. */
+static void session_tell(const session *s, const conn *except, const char *msg)
+{
+    for (int i = 0; i < MAX_DEVICES; i++)
+        if (s->dev[i].c && s->dev[i].c != except)
+            ws_send_text(s->dev[i].c, msg);
+}
+
+/* Tells about a device coming (to `to`) or going (to everyone, `to` NULL). */
+static void send_peer(const session *s, conn *to, const conn *who, int connected)
+{
+    char msg[128];
+    snprintf(msg, sizeof msg, "{\"type\":\"peer\",\"connected\":%s,\"slot\":%d,\"id\":\"%s\"}",
+             connected ? "true" : "false", who->slot, who->id);
+    if (to)
+        ws_send_text(to, msg);
+    else
+        session_tell(s, who, msg);
+}
+
+/* Removes c from its session and tells the other devices. An empty session is
  * kept for a while so devices that lost their connection can come back. */
 static void session_detach(conn *c)
 {
     session *s = c->sess;
     if (!s)
         return;
-    conn *peer = session_peer(c);
-    for (int i = 0; i < 2; i++)
-        if (s->peer[i] == c)
-            s->peer[i] = NULL;
+    s->dev[c->slot].c = NULL;
+    s->dev[c->slot].left = time(NULL);
     c->sess = NULL;
-    if (peer) {
-        ws_send_text(peer, "{\"type\":\"peer\",\"connected\":false}");
-        logf_("session %s: peer %s left", s->code, c->addr);
-    } else {
+    send_peer(s, NULL, c, 0);
+    logf_("session %s: %s left", s->code, c->addr);
+    if (session_empty(s)) {
         s->empty_since = time(NULL);
         logf_("session %s: empty, kept for %ds", s->code, g_cfg->session_timeout);
     }
@@ -472,16 +537,21 @@ static int valid_client_id(const char *s)
     return 1;
 }
 
-/* Tells `to` that `other` is connected, including other's client id if any. */
-static void send_peer_connected(conn *to, const conn *other)
+/* The id other devices know a device by, derived from its client id. The client
+ * id itself stays secret: whoever has it can take over the device's slot. */
+static void public_id(const char *code, const char *client_id, char out[25])
 {
-    char msg[160];
-    if (other->cid[0])
-        snprintf(msg, sizeof msg, "{\"type\":\"peer\",\"connected\":true,\"id\":\"%s\"}",
-                 other->cid);
-    else
-        snprintf(msg, sizeof msg, "{\"type\":\"peer\",\"connected\":true}");
-    ws_send_text(to, msg);
+    uint8_t in[80], digest[20];
+    int n = 0;
+    if (*client_id) {
+        n = snprintf((char *)in, sizeof in, "%s:%s", code, client_id);
+    } else { /* a client without an id can't come back: any unique one will do */
+        n = 20;
+        random_bytes(in, 20);
+    }
+    sha1(in, (size_t)n, digest);
+    for (int i = 0; i < 12; i++)
+        snprintf(out + 2 * i, 3, "%02x", digest[i]);
 }
 
 static void normalize_code(char *s)
@@ -528,9 +598,9 @@ static void ws_upgrade(conn *c, const http_request *req)
     char code[32] = "";
     query_param(req->query, "s", code, sizeof code);
     normalize_code(code);
-    char cid[sizeof c->cid] = "";
-    if (query_param(req->query, "c", cid, sizeof cid) > 0 && valid_client_id(cid))
-        snprintf(c->cid, sizeof c->cid, "%s", cid);
+    char cid[65] = "";
+    if (query_param(req->query, "c", cid, sizeof cid) <= 0 || !valid_client_id(cid))
+        cid[0] = '\0';
 
     session *s;
     int slot;
@@ -542,47 +612,59 @@ static void ws_upgrade(conn *c, const http_request *req)
         }
         /* The same device reconnecting replaces its old connection, which may
          * not have noticed yet that the network went away. */
-        slot = -1;
-        for (int i = 0; i < 2 && slot < 0; i++)
-            if (s->peer[i] && c->cid[0] && strcmp(s->peer[i]->cid, c->cid) == 0) {
-                conn *old = s->peer[i];
-                logf_("session %s: %s reconnected, replacing its old connection", s->code, c->addr);
-                session_detach(old);
-                ws_close(old, 4001, "replaced");
-                slot = i;
-            }
-        if (slot < 0)
-            slot = !s->peer[0] ? 0 : !s->peer[1] ? 1 : -1;
-        if (slot < 0) {
-            ws_refuse(c, "full", "This session already has two devices", 4009);
+        public_id(s->code, cid, c->id);
+        slot = session_slot_of(s, c->id);
+        conn *old = slot >= 0 ? s->dev[slot].c : NULL;
+        if (old) {
+            logf_("session %s: %s reconnected, replacing its old connection", s->code, c->addr);
+            session_detach(old);
+            ws_close(old, 4001, "replaced");
+        }
+        if (s->group == GROUP_CLOSED && slot < 0) {
+            ws_refuse(c, "closed", "This session is closed to new devices", 4009);
             return;
         }
+        if (session_count(s) >= (s->group == PAIR ? 2 : MAX_DEVICES)) {
+            ws_refuse(c, "full", s->group == PAIR ? "This session already has two devices"
+                                                  : "This session is full", 4009);
+            return;
+        }
+        if (slot < 0)
+            slot = s->last_slot = session_free_slot(s);
     } else {
         s = session_create();
         if (!s) {
             ws_refuse(c, "busy", "Server is busy, try again later", 1013);
             return;
         }
-        slot = 0;
+        slot = s->last_slot = 0;
+        public_id(s->code, cid, c->id);
+        memcpy(s->owner, c->id, sizeof s->owner);
         logf_("session %s created by %s", s->code, c->addr);
     }
-    s->peer[slot] = c;
+    s->dev[slot].c = c;
+    memcpy(s->dev[slot].id, c->id, sizeof c->id);
+    c->slot = slot;
     c->sess = s;
 
-    char origin[320], msg[700];
+    char origin[320], msg[900];
     public_origin(req->host, origin, sizeof origin);
     snprintf(msg, sizeof msg,
              "{\"type\":\"hello\",\"session\":\"%s\",\"url\":\"%s/?s=%s\",\"version\":\"%s\","
-             "\"build\":\"%s\"}",
-             s->code, origin, s->code, EZX_VERSION, g_build);
+             "\"build\":\"%s\",\"slot\":%d,\"id\":\"%s\",\"owner\":%s,\"group\":\"%s\",\"e2e\":%s}",
+             s->code, origin, s->code, EZX_VERSION, g_build, slot, c->id,
+             strcmp(c->id, s->owner) == 0 ? "true" : "false", GROUP_NAMES[s->group],
+             s->e2e ? "true" : "false");
     ws_send_text(c, msg);
 
-    conn *peer = session_peer(c);
-    if (peer) {
-        logf_("session %s: %s joined, peers connected", s->code, c->addr);
-        send_peer_connected(c, peer);
-        send_peer_connected(peer, c);
+    for (int i = 0; i < MAX_DEVICES; i++) {
+        conn *other = s->dev[i].c;
+        if (!other || other == c)
+            continue;
+        send_peer(s, c, other, 1);
+        send_peer(s, other, c, 1);
     }
+    logf_("session %s: %s joined (%d connected)", s->code, c->addr, session_count(s));
 }
 
 static void handle_http(conn *c)
@@ -642,11 +724,45 @@ static void handle_http(conn *c)
 
 /* ---------------- WebSocket handling ---------------- */
 
-static void relay(conn *c, int opcode, const uint8_t *data, size_t len)
+/* Messages between devices start with one character: the slot they are for. It
+ * is replaced by the sender's slot; the rest is passed on unchanged. */
+static void relay(conn *c, int opcode, uint8_t *data, size_t len)
 {
-    conn *peer = session_peer(c);
-    if (peer && peer->is_ws)
-        ws_send(peer, opcode, data, len);
+    if (!c->sess || len < 1 || data[0] < '0' || data[0] >= '0' + MAX_DEVICES)
+        return;
+    conn *to = c->sess->dev[data[0] - '0'].c;
+    if (!to || to == c)
+        return;
+    data[0] = (uint8_t)('0' + c->slot);
+    ws_send(to, opcode, data, len);
+}
+
+/* {"type":"options","group":<bool>,"e2e":<bool>} from the session's owner. */
+static void set_options(conn *c, const uint8_t *msg, size_t len)
+{
+    session *s = c->sess;
+    if (!s || strcmp(c->id, s->owner) != 0)
+        return;
+    if (memmem(msg, len, "\"group\":true", 12))
+        s->group = GROUP_OPEN;
+    else if (s->group == GROUP_OPEN) /* whoever is in the group stays in it */
+        s->group = session_count(s) > 2 ? GROUP_CLOSED : PAIR;
+    s->e2e = memmem(msg, len, "\"e2e\":true", 10) != NULL;
+    char out[96];
+    snprintf(out, sizeof out, "{\"type\":\"options\",\"group\":\"%s\",\"e2e\":%s}",
+             GROUP_NAMES[s->group], s->e2e ? "true" : "false");
+    session_tell(s, NULL, out);
+}
+
+/* Some device in c's session is too far behind to take more data. */
+static int peers_saturated(const conn *c)
+{
+    const session *s = c->sess;
+    size_t limit = s && s->group != PAIR ? OUT_HIGH_WATER_GROUP : OUT_HIGH_WATER;
+    for (int i = 0; s && i < MAX_DEVICES; i++)
+        if (s->dev[i].c && s->dev[i].c != c && out_pending(s->dev[i].c) > limit)
+            return 1;
+    return 0;
 }
 
 static void handle_ws(conn *c)
@@ -677,6 +793,9 @@ static void handle_ws(conn *c)
                 /* the page checking that its connection is alive (browsers can't
                  * send WebSocket pings themselves); answered here, not relayed */
                 ws_send_text(c, "{\"type\":\"pong\"}");
+            } else if (f.fin && f.opcode == WS_OP_TEXT && f.len > sizeof APP_OPTIONS - 1 &&
+                       memcmp(f.payload, APP_OPTIONS, sizeof APP_OPTIONS - 1) == 0) {
+                set_options(c, f.payload, (size_t)f.len);
             } else if (f.fin) {
                 relay(c, f.opcode, f.payload, (size_t)f.len);
             } else {
@@ -793,8 +912,8 @@ static int conn_read(conn *c)
             handle_ws(c);
         if (c->closing)
             return 0;
-        /* honour back-pressure: stop reading once the peer is saturated */
-        if (out_pending(session_peer(c)) > OUT_HIGH_WATER)
+        /* honour back-pressure: stop reading once a receiver is saturated */
+        if (peers_saturated(c))
             return 0;
         if ((size_t)r < READ_CHUNK && !tls_pending(c->tls))
             return 0;
@@ -1016,7 +1135,7 @@ int server_run(const server_config *cfg)
             } else if (c->tls_state == TS_HANDSHAKE) {
                 ev = c->tls_want == TLS_WANT_WRITE ? POLLOUT : POLLIN;
             } else {
-                if (!c->closing && out_pending(session_peer(c)) <= OUT_HIGH_WATER) {
+                if (!c->closing && !peers_saturated(c)) {
                     ev |= POLLIN;
                     /* decrypted data already inside OpenSSL won't wake poll() */
                     if (tls_pending(c->tls)) {
