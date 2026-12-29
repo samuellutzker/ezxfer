@@ -62,7 +62,44 @@ Phones need to **trust** the certificate. Otherwise some browsers refuse the con
 mkcert -cert-file cert.pem -key-file key.pem 192.168.1.20 localhost
 ```
 
-Behind a reverse proxy that handles TLS (Caddy, nginx), run ezxfer without a certificate and pass `--url https://your.host`.
+## With an existing web server
+
+If the machine already runs a web server, let it forward a path such as `/ezxfer/` to ezxfer. The site's own HTTPS then covers ezxfer too, and no extra port needs to be open:
+
+```sh
+./ezxfer --bind 127.0.0.1 --url https://your.host/ezxfer
+```
+
+`--url` is the address other devices use; the web server must strip the path when forwarding, as these do:
+
+**nginx**, in the `server` block:
+
+```nginx
+location /ezxfer/ {
+    proxy_pass http://127.0.0.1:8080/;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+}
+```
+
+**Caddy**, in the site block:
+
+```
+redir /ezxfer /ezxfer/
+handle_path /ezxfer/* {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+**Apache** 2.4.47 or newer, with `mod_proxy` and `mod_proxy_http`:
+
+```apache
+RedirectMatch ^/ezxfer$ /ezxfer/
+ProxyPass "/ezxfer/" "http://127.0.0.1:8080/" upgrade=websocket
+```
+
+A subdomain of its own works the same way, with `/` in place of `/ezxfer/`. Prefer one if the site also hosts pages you don't trust: pages on the same host name can access each other's data in the browser, including end-to-end encryption keys.
 
 ## End-to-end encryption
 

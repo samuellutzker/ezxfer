@@ -6,6 +6,8 @@ import { spawn, execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -47,7 +49,8 @@ function ok(name, extra = '') { passed++; console.log(`  ok  ${name}${extra ? ' 
 const E2E_wrongKey = (k) => (k[0] === 'A' ? 'B' : 'A') + k.slice(1);
 function assert(c, msg) { if (!c) throw new Error('assertion failed: ' + msg); }
 
-const port = await new Promise((res) => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => res(p)); }); });
+const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => res(p)); }); });
+const port = await freePort();
 let server = spawn(BIN, ['-p', String(port), '--quiet', ...certArgs], { stdio: 'inherit' });
 await new Promise((r) => setTimeout(r, 300));
 
@@ -823,6 +826,63 @@ try {
       await H3.evaluate(() => window.ezxfer.session));
     ok('leaving from the key dialog goes back to an own session');
     for (const pg of [H, P, J, H2, L, H3]) await pg.context().close();
+  }
+
+  // ---------- behind another web server, under a path ----------
+  // The proxy forwards only /ezxfer/ (without that prefix) and, with --tls, handles
+  // HTTPS itself. Anything the page requests outside the path would get a 404.
+  {
+    const [backPort, frontPort] = [await freePort(), await freePort()];
+    const stray = [];
+    const inner = (req) => (req.url.startsWith('/ezxfer/') ? req.url.slice('/ezxfer'.length) : (stray.push(req.url), null));
+    const forward = (req, url) => http.request({ host: '127.0.0.1', port: backPort, method: req.method, path: url,
+      headers: { ...req.headers, host: `127.0.0.1:${backPort}` } });  // as nginx does by default
+    const onRequest = (req, res) => {
+      const url = inner(req);
+      if (!url) { res.writeHead(404).end(); return; }
+      forward(req, url).on('response', (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }).end();
+    };
+    const front = TLS ? https.createServer({ cert: fs.readFileSync(certArgs[1]), key: fs.readFileSync(certArgs[3]) }, onRequest)
+      : http.createServer(onRequest);
+    front.on('upgrade', (req, sock, head) => {
+      const url = inner(req);
+      if (!url) { sock.destroy(); return; }
+      forward(req, url).on('upgrade', (r, up, first) => {
+        sock.write('HTTP/1.1 101 Switching Protocols\r\n' + Object.entries(r.headers).map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n');
+        sock.write(first); up.write(head);
+        sock.pipe(up).pipe(sock);
+        for (const s of [sock, up]) s.on('error', () => {}).on('close', () => { sock.destroy(); up.destroy(); });
+      }).end();
+    });
+    await new Promise((r) => front.listen(frontPort, '127.0.0.1', r));
+    const site = `${SCHEME}://127.0.0.1:${frontPort}/ezxfer`;
+    const back = spawn(BIN, ['-p', String(backPort), '-b', '127.0.0.1', '--quiet', '--url', site], { stdio: 'inherit' });
+    try {
+      await new Promise((r) => setTimeout(r, 300));
+      const deskCtx = await browser.newContext({ ignoreHTTPSErrors: true });
+      const droid = await browser.newContext({ ...devices['Pixel 7'], acceptDownloads: true, ignoreHTTPSErrors: true });
+      await droid.addInitScript(() => { delete window.showSaveFilePicker; });
+      const D = await deskCtx.newPage(), M = await droid.newPage(); watch(D, 'proxied desktop'); watch(M, 'proxied phone');
+      await D.goto(site + '/');
+      await D.waitForFunction(() => window.ezxfer && window.ezxfer.session);
+      const link = await D.evaluate(() => window.ezxfer.url);
+      assert(link === `${site}/?s=${await D.evaluate(() => window.ezxfer.session)}`, 'join link keeps the path: ' + link);
+      assert(new URL(D.url()).pathname === '/ezxfer/', 'address keeps the path: ' + D.url());
+      await M.goto(link);
+      await M.waitForFunction(() => document.body.classList.contains('connected'));
+      const data = randomBytes(5 * 1024 * 1024 + 3);
+      await D.setInputFiles('#fileInput', { name: 'proxied.bin', mimeType: 'application/octet-stream', buffer: data });
+      const [saved] = await Promise.all([M.waitForEvent('download'), row(M, 'inList', 'proxied.bin').getByRole('button', { name: 'Accept' }).click()]);
+      assert(sha(fs.readFileSync(await saved.path())) === sha(data), 'proxied transfer identical');
+      const via = await M.evaluate(() => window.ezxfer.transfers()[0].via);
+      assert(via === 'stream', 'service worker works under the path: ' + via);
+      await M.click('#leaveBtn');
+      await M.waitForFunction((s) => window.ezxfer.session && window.ezxfer.session !== s, new URL(link).searchParams.get('s'));
+      assert(new URL(M.url()).pathname === '/ezxfer/', 'leaving stays under the path: ' + M.url());
+      assert(!stray.some((u) => u !== '/favicon.ico'), 'requests outside the path: ' + stray);
+      await deskCtx.close(); await droid.close();
+      ok('works under a path behind a reverse proxy: join link, streamed download, leaving');
+    } finally { back.kill('SIGTERM'); front.close(); front.closeAllConnections(); }
   }
 
   // ---------- server upgraded while a page stays open ----------

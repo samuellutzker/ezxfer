@@ -249,9 +249,10 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   </form>
 </dialog>
 
-<script src="/e2e.js"></script>
-<script src="/qr.js"></script>
-<script src="/check.js"></script>
+<!-- All addresses are relative to the page, so it also works under a path (https://host/ezxfer/). -->
+<script src="e2e.js"></script>
+<script src="qr.js"></script>
+<script src="check.js"></script>
 
 <script>
 'use strict';
@@ -406,8 +407,9 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   // ---------- connection ----------
   function connect(code) {
     intentionalClose = false;
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const sock = new WebSocket(proto + '//' + location.host + '/ws?c=' + clientId + (code ? '&s=' + encodeURIComponent(code) : ''));
+    const url = new URL('ws?c=' + clientId + (code ? '&s=' + encodeURIComponent(code) : ''), location.href);
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const sock = new WebSocket(url);
     sock.binaryType = 'arraybuffer';
     ws = sock;
     requested = code;
@@ -868,7 +870,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   const swEligible = window.isSecureContext && 'serviceWorker' in navigator && !isIOS;
   const swReady = swEligible
-    ? navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).catch(() => null)
+    ? navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).catch(() => null)
     : Promise.resolve(null);
   let streamsOpen = 0;
   // Browsers stop idle service workers; messages keep it alive while a download
@@ -900,11 +902,12 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   }
   // Files stay in storage while their page is open (Save again, Open). Each page
   // holds a lock per file; files nobody holds are left over from closed or
-  // crashed pages and are deleted.
+  // crashed pages and are deleted. The storage may be shared with other pages of
+  // the same site, so only names exactly like ours count.
   const keepWhileOpen = (name) => navigator.locks && navigator.locks.request('ezxfer:' + name, () => new Promise(() => {}));
   if (OPFS && navigator.locks) Promise.all([navigator.storage.getDirectory(), navigator.locks.query()]).then(async ([dir, locks]) => {
     const held = new Set(locks.held.map((l) => l.name));
-    for await (const name of dir.keys()) if (name.startsWith('rx-') && !held.has('ezxfer:' + name)) dir.removeEntry(name).catch(() => {});
+    for await (const name of dir.keys()) if (/^rx-[0-9a-f]{16}$/.test(name) && !held.has('ezxfer:' + name)) dir.removeEntry(name).catch(() => {});
   }).catch(() => {});
 
   // The last resort: collect the file in memory. Every 64 MB the pieces become
@@ -952,7 +955,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     };
     // No file name in the URL: if the worker doesn't answer, the request goes to the server.
     // The worker names the download itself (Content-Disposition).
-    const url = '/dl/' + randomHex(16);
+    const url = new URL('dl/' + randomHex(16), location.href).pathname;
     reg.active.postMessage({ type: 'register', path: url, name: t.name, size: t.size, mime: t.mime }, [port2]);
     const frame = el('iframe');
     frame.hidden = true;

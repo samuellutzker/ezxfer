@@ -69,6 +69,8 @@ All socket I/O goes through `io_read()` / `io_write()`, which hide plain versus 
 - otherwise the request's `Host` header, if it looks like a host name (`plausible_host()`);
 - otherwise the machine's LAN address from `lan_address()`, which prefers 192.168/16, then 10/8, then 172.16/12. That also applies when the page was opened via `localhost`.
 
+**Running under a path.** A reverse proxy may serve ezxfer at `https://host/ezxfer/` and strip the prefix, so the server never sees it. The page therefore uses only addresses relative to itself (scripts, `ws`, `sw.js`, `dl/…`): never write one with a leading `/`. The service worker's scope is the path too.
+
 **HTTPS.** HTTPS is enabled by `--cert` (a PEM certificate or chain, leaf first) and `--key`, which defaults to the certificate file. The server accepts TLS 1.2 or newer. A plain request on the TLS port gets a redirect.
 
 For trying HTTPS by hand without mkcert, use a self-signed certificate:
@@ -193,7 +195,7 @@ incoming: offered ─▶ saving ─▶ receiving ─▶ checking ─▶ done
 
 Writes are chained on `t.chain`; acks are sent after each write.
 
-**Service worker** (`web/sw.js`). The page registers a download (name, size, type) and passes a `MessagePort`, then opens `/dl/<random>` in a hidden iframe (no file name in the URL, in case the request reaches the server). The worker answers that request with a streaming `Response` fed through the port. Each chunk is acknowledged only when the download has room, which is how backpressure reaches the sender. The page pings the worker every 10 s while a download is open, to keep it alive. The worker must stay a separate, root-level file: browsers don't register inline service workers, and its scope must cover `/dl/`.
+**Service worker** (`web/sw.js`). The page registers a download (name, size, type) and passes a `MessagePort`, then opens `dl/<random>` in a hidden iframe (no file name in the URL, in case the request reaches the server). The worker answers that request with a streaming `Response` fed through the port. Each chunk is acknowledged only when the download has room, which is how backpressure reaches the sender. The page pings the worker every 10 s while a download is open, to keep it alive. The worker must stay a separate file next to the page: browsers don't register inline service workers, and its scope must cover `dl/`.
 
 **Rendering.** `render(t)` marks a row dirty; `draw(t)` redraws it at most once per animation frame.
 
@@ -249,6 +251,7 @@ What the suites cover, beyond the basics:
   - opening received files, and no Open for HTML;
   - no reconnect messages on the device whose own picker caused the drop;
   - wake lock, background-tab throttling;
+  - running under a path behind a reverse proxy;
   - session full or stale, server upgrade and restart, layout.
   - **TLS only, encryption:** every frame each page sends and receives is recorded and searched for file contents, names and the key (a plaintext session is the control); joining by QR and by typed code with a wrong and right key (and the key field's formatting); the copy button; injected, forged and reflected messages dropped; resume and reload.
 

@@ -643,6 +643,14 @@ def test_options():
         a.close()
     finally:
         srv.stop()
+    srv = Server("--url", "https://example.com/tools/ezxfer/")  # under a path, behind a proxy
+    try:
+        a = WS(srv.port)
+        h = a.recv_json()
+        assert h["url"] == f"https://example.com/tools/ezxfer/?s={h['session']}", h
+        a.close()
+    finally:
+        srv.stop()
     PASSED.append("option_url")
     print("  ok  option_url")
 
