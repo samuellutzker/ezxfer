@@ -25,6 +25,9 @@ static void usage(const char *prog)
             "                     without it the server speaks plain HTTP\n"
             "  -k, --key FILE     PEM private key for --cert (default: read the\n"
             "                     key from the --cert file)\n"
+            "  -r, --redirect-page FILE\n"
+            "                     while running, keep an HTML page at FILE that sends\n"
+            "                     visitors here (for the web root of another server)\n"
             "  -t, --session-timeout SECONDS\n"
             "                     how long a session waits for its devices to\n"
             "                     reconnect after both dropped (default 120)\n"
@@ -76,6 +79,8 @@ int main(int argc, char **argv)
             str = &cfg.tls_cert;
         } else if (v && is_opt(a, "-k", "--key")) {
             str = &cfg.tls_key;
+        } else if (v && is_opt(a, "-r", "--redirect-page")) {
+            str = &cfg.redirect_page;
         } else if (is_opt(a, "-q", "--quiet")) {
             cfg.quiet = 1;
         } else if (is_opt(a, "-h", "--help")) {

@@ -41,6 +41,9 @@ Options:
                      without it the server speaks plain HTTP
   -k, --key FILE     PEM private key for --cert (default: read the
                      key from the --cert file)
+  -r, --redirect-page FILE
+                     while running, keep an HTML page at FILE that sends
+                     visitors here (for the web root of another server)
   -t, --session-timeout SECONDS
                      how long a session waits for its devices to
                      reconnect after both dropped (default 120)
@@ -100,6 +103,16 @@ ProxyPass "/ezxfer/" "http://127.0.0.1:8080/" upgrade=websocket
 ```
 
 A subdomain of its own works the same way, with `/` in place of `/ezxfer/`. Prefer one if the site also hosts pages you don't trust: pages on the same host name can access each other's data in the browser, including end-to-end encryption keys.
+
+**If you can't change the web server's configuration** but can write to its web root, ezxfer can put a redirect page there instead:
+
+```sh
+./ezxfer --redirect-page /var/www/html/ezxfer/index.html
+```
+
+Opening `http://your.host/ezxfer/` then leads to ezxfer's own port on the same host name (or to `--url`, if given). The folder must exist. ezxfer deletes the page when it stops; one left behind by a crash is replaced at the next start. It never overwrites any other file.
+
+With a redirect, browsers connect to ezxfer directly, so its port must be reachable and HTTPS needs `--cert`. If the site uses HTTPS with HSTS, `--cert` is required: browsers then insist on HTTPS for every port of that host name.
 
 ## End-to-end encryption
 

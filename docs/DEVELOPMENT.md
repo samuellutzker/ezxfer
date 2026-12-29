@@ -22,6 +22,7 @@ How the code fits together, and what to know before changing it. User-facing doc
 |---|---|
 | `src/main.c` | Option parsing → `server_config` → `server_run()` |
 | `src/server.c` | Event loop, connections, sessions, HTTP routes, relay, startup banner |
+| `src/redirect.c` | The page that `--redirect-page` keeps in another server's web root |
 | `src/proto.c` | Pure parsing: HTTP request head, query strings, WebSocket frames (unit-tested) |
 | `src/tls.c` | OpenSSL behind a tiny non-blocking API (`tls_read/write/handshake/pending`) |
 | `src/sha1.c` | SHA-1 + Base64 for the WebSocket handshake |
@@ -70,6 +71,8 @@ All socket I/O goes through `io_read()` / `io_write()`, which hide plain versus 
 - otherwise the machine's LAN address from `lan_address()`, which prefers 192.168/16, then 10/8, then 172.16/12. That also applies when the page was opened via `localhost`.
 
 **Running under a path.** A reverse proxy may serve ezxfer at `https://host/ezxfer/` and strip the prefix, so the server never sees it. The page therefore uses only addresses relative to itself (scripts, `ws`, `sw.js`, `dl/…`): never write one with a leading `/`. The service worker's scope is the path too.
+
+**Redirect page.** `--redirect-page FILE` writes a page that leads to ezxfer, once the port is open, and deletes it on a clean stop (SIGINT, SIGTERM or SIGHUP). `redirect.c` only replaces files that start with its marker comment, and only deletes the file if its content is exactly what it wrote. Without `--url`, a script keeps the host name the visitor used; the LAN address in the link is the fallback without scripts.
 
 **HTTPS.** HTTPS is enabled by `--cert` (a PEM certificate or chain, leaf first) and `--key`, which defaults to the certificate file. The server accepts TLS 1.2 or newer. A plain request on the TLS port gets a redirect.
 
@@ -237,7 +240,8 @@ What the suites cover, beyond the basics:
   - sessions: join, full, not found, client-id takeover, empty-session timeout;
   - relay of text, binary and fragmented messages, and protocol violations;
   - a 64 MB transfer, and backpressure keeping server memory flat;
-  - `ping`/`pong`, the build id, the Host-header check and command-line options.
+  - `ping`/`pong`, the build id, the Host-header check and command-line options;
+  - the redirect page: written, removed, replaced after a crash, other files left alone.
   - **TLS only:** the redirect, untrusted clients, garbage and abandoned handshakes, combined and invalid PEM files.
 - **E2E** (plain and `--tls`):
   - QR scan → join; transfers both ways on every save path, with byte-for-byte checks;
@@ -251,7 +255,7 @@ What the suites cover, beyond the basics:
   - opening received files, and no Open for HTML;
   - no reconnect messages on the device whose own picker caused the drop;
   - wake lock, background-tab throttling;
-  - running under a path behind a reverse proxy;
+  - running under a path behind a reverse proxy, and arriving through the redirect page;
   - session full or stale, server upgrade and restart, layout.
   - **TLS only, encryption:** every frame each page sends and receives is recorded and searched for file contents, names and the key (a plaintext session is the control); joining by QR and by typed code with a wrong and right key (and the key field's formatting); the copy button; injected, forged and reflected messages dropped; resume and reload.
 

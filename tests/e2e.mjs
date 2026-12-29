@@ -883,6 +883,23 @@ try {
       await deskCtx.close(); await droid.close();
       ok('works under a path behind a reverse proxy: join link, streamed download, leaving');
     } finally { back.kill('SIGTERM'); front.close(); front.closeAllConnections(); }
+
+    // ---------- another web server's redirect page ----------
+    // Keeps the host name the visitor used: "localhost" here, not the LAN address.
+    const file = path.join(OUT, 'redirect.html'), directPort = await freePort();
+    const direct = spawn(BIN, ['-p', String(directPort), '--quiet', ...certArgs, '--redirect-page', file], { stdio: 'inherit' });
+    const web = http.createServer((q, r) => { r.setHeader('Content-Type', 'text/html'); r.end(fs.readFileSync(file)); });
+    await new Promise((r) => web.listen(0, '127.0.0.1', r));
+    try {
+      await new Promise((r) => setTimeout(r, 300));
+      const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
+      const V = await ctx.newPage(); watch(V, 'redirected');
+      await V.goto(`http://localhost:${web.address().port}/ezxfer/`);
+      await V.waitForURL(`${SCHEME}://localhost:${directPort}/**`);
+      await V.waitForFunction(() => window.ezxfer && window.ezxfer.session);
+      await ctx.close();
+      ok('the redirect page leads to ezxfer on the same host name');
+    } finally { direct.kill('SIGTERM'); web.close(); web.closeAllConnections(); }
   }
 
   // ---------- server upgraded while a page stays open ----------

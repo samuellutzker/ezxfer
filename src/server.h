@@ -8,6 +8,7 @@ typedef struct {
     const char *web_file;  /* optional: serve this HTML template instead of the built-in */
     const char *tls_cert;  /* PEM certificate chain; enables HTTPS when set */
     const char *tls_key;   /* PEM private key (defaults to tls_cert) */
+    const char *redirect_page; /* optional: write an HTML page here that leads to us */
     int session_timeout;   /* seconds an empty session waits for its devices to return */
     int quiet;
 } server_config;

@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "server.h"
 #include "proto.h"
+#include "redirect.h"
 #include "tls.h"
 #include "index_html.h"
 #include "check_js.h"
@@ -924,7 +925,10 @@ static void print_banner(const server_config *cfg)
     public_origin("", origin, sizeof origin);
     printf("\n  ezxfer %s - browser file transfer\n\n", EZX_VERSION);
     printf("  Open on this computer:  %s://localhost:%d/\n", g_tls ? "https" : "http", cfg->port);
-    printf("  Open on other devices:  %s/\n\n", origin);
+    printf("  Open on other devices:  %s/\n", origin);
+    if (cfg->redirect_page)
+        printf("  Redirect page:          %s\n", cfg->redirect_page);
+    printf("\n");
     fflush(stdout);
 }
 
@@ -971,6 +975,22 @@ int server_run(const server_config *cfg)
     sa.sa_handler = on_signal;
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
+    /* closing the terminal stops us cleanly too, unless started with nohup */
+    struct sigaction hup;
+    if (sigaction(SIGHUP, NULL, &hup) == 0 && hup.sa_handler != SIG_IGN)
+        sigaction(SIGHUP, &sa, NULL);
+
+    if (cfg->redirect_page) { /* after the signal handlers, so it is always removed */
+        char origin[320], url[330], err[512];
+        public_origin("", origin, sizeof origin);
+        snprintf(url, sizeof url, "%s/", origin);
+        if (redirect_page_create(cfg->redirect_page, url, !(cfg->base_url && *cfg->base_url), err,
+                                 sizeof err) < 0) {
+            fprintf(stderr, "%s\n", err);
+            close(lfd);
+            return 1;
+        }
+    }
 
     if (!cfg->quiet)
         print_banner(cfg);
@@ -1068,6 +1088,7 @@ int server_run(const server_config *cfg)
     for (int i = 0; i < MAX_SESSIONS; i++)
         if (g_sessions[i])
             session_destroy(g_sessions[i]);
+    redirect_page_remove();
     close(lfd);
     free(g_template);
     buf_free(&g_page);

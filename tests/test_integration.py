@@ -12,6 +12,7 @@ import json
 import re
 import os
 import shutil
+import signal
 import socket
 import ssl
 import struct
@@ -693,8 +694,86 @@ def test_options():
     PASSED.append("startup_banner")
     print("  ok  startup_banner")
 
+    test_redirect_page()
     if TLS:
         test_tls_options()
+
+
+def test_redirect_page():
+    root = tempfile.mkdtemp(prefix="ezxfer-webroot-")
+    page = os.path.join(root, "index.html")
+
+    def read():
+        with open(page) as f:
+            return f.read()
+
+    def refused(path, reason):
+        r = subprocess.run([BIN, "-q", "-p", str(free_port()), "-r", path], capture_output=True, timeout=5)
+        assert r.returncode == 1 and reason in r.stderr, (path, r)
+
+    def start(*args):
+        srv = Server("--redirect-page", page, *args)
+        deadline = time.time() + 5
+        while time.time() < deadline and not (os.path.exists(page) and f":{srv.port}/" in read()):
+            time.sleep(0.02)
+        return srv
+
+    try:
+        # written while running (readable whatever the umask), removed by every normal way to stop
+        old = os.umask(0o077)
+        try:
+            for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                srv = start()
+                assert re.search(rf'href="{SCHEME}://[^/"]+:{srv.port}/"', read()), read()
+                assert "location.hostname" in read() and os.stat(page).st_mode & 0o777 == 0o644
+                srv.proc.send_signal(sig)
+                assert srv.proc.wait(5) == 0 and not os.path.exists(page), sig
+        finally:
+            os.umask(old)
+
+        # left behind by a crash: replaced by the next start
+        srv = start()
+        srv.proc.kill()
+        srv.proc.wait(5)
+        assert os.path.exists(page)
+        srv = start()
+        assert f":{srv.port}/" in read()
+
+        # a second server that can't open its port leaves the running one's page alone
+        before = read()
+        r = subprocess.run([BIN, "-q", "-p", str(srv.port), "-r", page], capture_output=True, timeout=5)
+        assert r.returncode == 1 and read() == before, r
+
+        # changed by someone while running: theirs now
+        with open(page, "w") as f:
+            f.write("mine")
+        srv.stop()
+        assert read() == "mine"
+
+        # never overwrites other files, links or folders
+        refused(page, b"not overwriting")
+        assert read() == "mine"
+        open(page, "w").close()
+        refused(page, b"not overwriting")
+        os.unlink(page)
+        os.symlink("elsewhere", page)
+        refused(page, b"cannot replace")
+        assert os.path.islink(page) and not os.path.exists(os.path.join(root, "elsewhere"))
+        os.unlink(page)
+        refused(root, b"cannot replace")
+        refused(os.path.join(root, "missing", "index.html"), b"cannot create")
+
+        # with --url: straight there, without a script, and escaped
+        srv = Server("-r", page, "--url", 'https://x.example:9/a?b&"<c>')
+        time.sleep(0.2)
+        html = read()
+        srv.stop()
+        assert 'content="0; url=https://x.example:9/a?b&#38;&#34;&#60;c&#62;/"' in html, html
+        assert "<script" not in html and not os.path.exists(page), html
+    finally:
+        shutil.rmtree(root)
+    PASSED.append("redirect_page")
+    print("  ok  redirect_page")
 
 
 def test_tls_options():

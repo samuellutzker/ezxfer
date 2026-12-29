@@ -3,7 +3,7 @@ CFLAGS  ?= -O2
 CFLAGS  += -std=c11 -Wall -Wextra -Wpedantic -Wno-overlength-strings
 BUILD   := build
 
-SRCS    := src/main.c src/server.c src/tls.c src/proto.c src/sha1.c
+SRCS    := src/main.c src/server.c src/redirect.c src/tls.c src/proto.c src/sha1.c
 
 # TLS (HTTPS) support via OpenSSL: auto-detected with pkg-config.
 # Force with `make TLS=1`, or build the dependency-free binary with `make TLS=0`.
