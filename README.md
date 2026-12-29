@@ -10,6 +10,7 @@ Send files between a computer and a phone, or any two devices, right from the br
 
 - **Pair by QR code** or by typing a 6-character session code.
 - **Both directions:** each device can send. Files show up on the other side with Accept / Decline.
+- **Groups:** optionally up to 10 devices in one session, each sending to everyone or to chosen devices.
 - **Large files:** data streams straight through and is never stored on the server.
 - **Checked:** every file is checksummed on both sides and read back where possible; damage shows as an error, never as a received file.
 - **Robust on phones:** transfers resume after a dropped connection, and with HTTPS the screen stays on while transferring.
@@ -120,11 +121,20 @@ On HTTPS pages, tick **End-to-end encryption** before the other device connects.
 - **Scanning the QR code or opening the link** joins with the key; it's part of the link.
 - **Typing the session code** asks for the key shown under the QR code.
 
-The page itself is still served by ezxfer, so this protects against the relay and anything in between (e.g. a proxy), not against a modified server.
+The page itself is still served by ezxfer, so this protects against the relay and anything in between (e.g. a proxy), not against a modified server. In a group, all devices share the key.
+
+## Group sessions
+
+Tick **Group session** on the device that shows the QR code, and up to 10 devices can join with the same code.
+- **Everyone can send**, to everyone or to the devices picked above the file area. Give your device a name so the others recognize it.
+- **Files for everyone stay on offer** while the sender's page is open: whoever joins later gets the offer too, until the sender presses *Stop sharing*.
+- **Untick it** to close the group: nobody new can join, but devices that were in it can still come back.
+
+Each receiver gets its own transfer, so nobody waits for a slower device. It also means that a file for 5 devices is uploaded 5 times by the sender.
 
 ## Good to know
 
-- Anyone with the session code can join while a slot is free. A session holds two devices.
+- Anyone with the session code can join while there's room: two devices, or 10 in a group session.
 - Without HTTPS, a received file is held in memory until it's complete. That's fine for photos and videos, but files of several GB may exceed what a phone or tablet allows; the page warns before you accept one. With HTTPS, current browsers save it to disk as it arrives.
 - Reloading the page cancels its running transfers.
 

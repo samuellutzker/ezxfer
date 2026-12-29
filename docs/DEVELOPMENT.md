@@ -9,8 +9,8 @@ How the code fits together, and what to know before changing it. User-facing doc
  (web/index.html)        sessions + relay         (web/index.html)
 ```
 
-- **The server** (`src/`) serves the page and relays WebSocket messages between the two devices of a *session*. It doesn't understand files. Its only application-level messages are `hello`, `peer`, `error`, `pong`, plus answering `ping`.
-- **The page** (`web/index.html`) implements everything else: offers, flow control, resume, the save paths and the UI. Both devices run the same code.
+- **The server** (`src/`) serves the page and relays WebSocket messages between the devices of a *session*: two, or up to ten in a group. It doesn't understand files. Its own messages are `hello`, `peer`, `options`, `error` and `pong`.
+- **The page** (`web/index.html`) implements everything else: offers, flow control, resume, the save paths and the UI. All devices run the same code.
 - **The service worker** (`web/sw.js`) streams downloads to disk where there is no save dialog.
 - **`web/e2e.js`** holds all cryptography, for the optional end-to-end encryption. **`web/qr.js`** draws the page's QR code. **`web/check.js`** checksums files so damage is caught.
 
@@ -25,7 +25,7 @@ How the code fits together, and what to know before changing it. User-facing doc
 | `src/redirect.c` | The page that `--redirect-page` keeps in another server's web root |
 | `src/proto.c` | Pure parsing: HTTP request head, query strings, WebSocket frames (unit-tested) |
 | `src/tls.c` | OpenSSL behind a tiny non-blocking API (`tls_read/write/handshake/pending`) |
-| `src/sha1.c` | SHA-1 + Base64 for the WebSocket handshake |
+| `src/sha1.c` | SHA-1 + Base64 for the WebSocket handshake and device ids |
 | `web/index.html` | The whole app: HTML, CSS and one IIFE script |
 | `web/sw.js` | Service worker for streamed downloads |
 | `web/e2e.js` | End-to-end encryption: keys, key derivation, sealing and opening |
@@ -53,17 +53,23 @@ There are no threads and no locks.
    - `/sw.js`, `/e2e.js`, `/qr.js`, `/check.js` serve the scripts (the `SCRIPTS` table)
    - `/ws` upgrades the connection: `ws_upgrade()`
    - `/health`
-4. `handle_ws()`: parse frames, answer `ping`/`close`, reassemble fragments, and `relay()` data frames to the peer **unchanged**.
-5. `conn_free()` → `session_detach()`, which tells the peer `peer {connected:false}`.
+4. `handle_ws()`: parse frames, answer `ping`/`options`/`close`, reassemble fragments, and `relay()` everything else to the device it's addressed to.
+5. `conn_free()` → `session_detach()`, which tells the others `peer {connected:false}`.
 
 All socket I/O goes through `io_read()` / `io_write()`, which hide plain versus TLS. `poll()` can't see data OpenSSL has already decrypted, so the loop forces a read when `tls_pending()` is non-zero.
 
-**Backpressure.** The server stops reading from a connection while its peer has more than `OUT_HIGH_WATER` (4 MB) of unsent output. Combined with the page's ack window, memory stays bounded however large the file is.
+**Addressing.** Every message between devices starts with one character, the *slot* (`0`–`9`) of the receiver. `relay()` replaces it with the sender's slot and passes the rest on **unchanged**. Messages for the server start with `{`, so a device can't fake a server message to another one.
 
-**Sessions.** A session has a 6-character code and two slots. Joins are handled in `ws_upgrade()`:
+**Backpressure.** The server stops reading from a session's devices while one of them has more than `OUT_HIGH_WATER` (4 MB) of unsent output. Combined with the page's ack window, memory stays bounded however large the file is. In a group that would let one slow device stall everyone, so there the limit is `OUT_HIGH_WATER_GROUP` (40 MB), which honest pages never reach: they keep at most `GROUP_INFLIGHT` (4 MB) per receiver on the way, and at most 9 devices send to one.
+
+**Sessions.** A session has a 6-character code and ten slots, of which an ordinary session uses two at a time. Joins are handled in `ws_upgrade()`:
 - `?s=CODE` joins an existing session; without it, a new session is created.
 - `?c=<client id>` identifies the page. A join whose client id matches an occupied slot **replaces** that connection (closed with 4001), because the device reconnected before the server noticed the old connection died.
+- The client id is as good as a password for the slot, so other devices never see it. They get a hash of it (`public_id()`), which also names the devices in the encryption.
+- A device that left keeps its slot until a newcomer needs it; `session_free_slot()` reuses slots as late as possible.
 - An empty session is kept for `--session-timeout` seconds, so devices can come back.
+
+**Groups.** `session.group` is `PAIR` (two devices), `GROUP_OPEN` (up to `MAX_DEVICES`) or `GROUP_CLOSED` (only devices that were in it may return). Only the session's owner, the device that opened it, can change it, with `options`. Turning the group off with more than two devices connected closes it; with two or fewer it's an ordinary session again.
 
 **Join URL.** `public_origin()` builds the URL in `hello` and in the QR code:
 - `--url`, if given;
@@ -92,14 +98,16 @@ Browsers make you click through a warning for it. They also behave differently w
 
 ## Protocol
 
-The server relays everything between the two devices. It only looks at the messages it sends or answers itself.
+The server relays everything between the devices. It only looks at the messages it sends or answers itself. Two devices or ten, the protocol is the same: each pair of devices does its own handshake and transfers.
 
 - **From the server:**
-  - `hello {session, url, version, build}`
-  - `peer {connected, id}`
-  - `error {code, message}` (`not_found`, `full`, `busy`)
+  - `hello {session, url, version, build, id, slot, owner, group, e2e}` (`id` and `slot`: the receiving device's own)
+  - `peer {connected, slot, id}`
+  - `options {group, e2e}`: the session's options changed (`group`: `pair`, `open` or `closed`)
+  - `error {code, message}` (`not_found`, `full`, `closed`, `busy`)
   - `pong`, the reply to the page's `{"type":"ping"}`
-- **Between the devices** (JSON text):
+- **To the server:** `ping`, and from the owner `options {group, e2e}` (booleans; this exact key order, it's matched as text). `e2e` tells joining devices right away that they need a key.
+- **Between the devices** (JSON text, after the slot character):
   - `info {name, instance}`
   - `picking {active, what}` (`what` is `open` or `save`)
   - `offer {id, name, size, mime}`
@@ -110,7 +118,7 @@ The server relays everything between the two devices. It only looks at the messa
   - `eof {id, crc}` (`crc`: the file's fingerprint, see [Integrity](#integrity))
   - `done {id}`
 - **File data:** binary messages, see below.
-- **Handshake:** `mode {e2e, check}`, sent by both devices whenever they meet. Nothing else goes to the other device until both agree; see [Encryption](#end-to-end-encryption).
+- **Handshake:** `mode {e2e, check}`, sent by each two devices whenever they meet. Nothing else goes to the other device until both agree; see [Encryption](#end-to-end-encryption).
 
 The flows:
 
@@ -122,8 +130,8 @@ binary [id|offset|data]... ─▶  written in order; ack {id,bytes} every 1 MB
 eof {id, crc}              ─▶  check, finish, read back, done {id}
 ```
 
-- **Transfer ids** are chosen by the sender, unique per page load, and start at a random value. The receiver keys transfers as `peerId:id`.
-- **Binary messages** are a 12-byte big-endian header (`u32` id, `u64` offset) plus up to 1 MB of data. The receiver ignores any chunk whose offset isn't exactly the number of bytes it has received.
+- **Transfer ids** are chosen by the sender, unique per page load, and start at a random value. A file sent to several devices is a separate transfer, with its own id, to each. The receiver keys transfers as `peer id:id`.
+- **Binary messages** are, after the slot character, a 12-byte big-endian header (`u32` id, `u64` offset) plus up to 1 MB of data. The receiver ignores any chunk whose offset isn't exactly the number of bytes it has received.
 - **Chunks** start at multiples of 1 MB, and each is 1 MB except the last; the receiver rejects anything else, since the checksums are per chunk.
 - **Resume:** when the same device (same client id) reconnects, each side replays what may have been lost: offers, cancels, declines and dones. The receiver sends `accept {offset: bytes received}`, and the sender continues from there. Leftover data from before the drop fails the offset check and is dropped.
 - **`info {instance}`** tells a reloaded peer page apart from a reconnected one. Transfers with a reloaded page fail, since its files and partial downloads are gone.
@@ -131,7 +139,7 @@ eof {id, crc}              ─▶  check, finish, read back, done {id}
 
 ## End-to-end encryption
 
-Optional, offered only on HTTPS pages (WebCrypto needs a secure context, and without TLS the page itself could be tampered with). It's off by default; the host turns it on per session.
+Optional, offered only on HTTPS pages (WebCrypto needs a secure context, and without TLS the page itself could be tampered with). It's off by default; the device that opened the session turns it on.
 
 **Key.** 20 characters from a 32-symbol alphabet (100 bits), shown as `XXXXX-XXXXX-XXXXX-XXXXX`. The host's page makes it; it travels in the join link after `#k=` (browsers never send the fragment to a server), so the QR code is drawn by the page (`qr.js`), not the server. A device joining by typed code is asked to type it. Keys are kept in `sessionStorage` per session code, so reloads keep them.
 
@@ -141,18 +149,18 @@ Optional, offered only on HTTPS pages (WebCrypto needs a secure context, and wit
 - The key check is the sealed message `{"type":"key-check"}`.
 - `seal()` returns an `E2E.Sealed`, a type nothing else can create.
 
-**Handshake.** When the peer appears, each side sends `mode {e2e, check}`: whether it encrypts, plus a key check if it does. Then:
-- neither encrypts → plaintext session;
+**Handshake.** When a device appears, each side sends `mode {e2e, check}`: whether it encrypts, plus a key check if it does. Then:
+- neither encrypts → plaintext session (unless the server says the session needs a key: then devices that don't have it yet ask for it instead of talking to each other in the clear);
 - the peer encrypts and we have no key → the key dialog, which verifies the typed key against the peer's check before using it;
 - both encrypt and the peer's check opens with our key → encrypted session;
 - otherwise the encrypting side waits ("Waiting for the other device to enter the key"). It never falls back to plaintext.
 
 **On the wire** (all in `index.html`, section *talking to the network*):
-- `toServer()` sends only `ping` and `mode`.
-- `wire()` sends everything for the other device. In an encrypted session it throws on anything that isn't an `E2E.Sealed`. Messages go as `{"type":"sealed","box":<base64>}`, chunks as header + box.
+- `inClear()` sends only `ping`, `options` and `mode`.
+- `wire()` sends everything else, to one device. In an encrypted session it throws on anything that isn't an `E2E.Sealed`. Messages go as `{"type":"sealed","box":<base64>}`, chunks as header + box.
 - `receive()` handles every incoming frame in order. Server messages and `mode` are plaintext; everything else is dropped until the handshake is done, and in an encrypted session unless it opens with the peer's key.
 
-**What it protects.** File contents, names, exact sizes and all other messages, against the relay and anything between it and the browsers (e.g. a TLS-terminating proxy). The page itself still comes from the server, so this does not protect against a server that serves a modified page. The server can still see timing and approximate sizes, and can drop or delay messages.
+**What it protects.** File contents, names, exact sizes and all other messages, against the relay and anything between it and the browsers (e.g. a TLS-terminating proxy). The page itself still comes from the server, so this does not protect against a server that serves a modified page. The server can still see timing and approximate sizes, and can drop or delay messages. In a group all devices share the key: it keeps the server out, but doesn't separate the devices from each other.
 
 ## Integrity
 
@@ -173,9 +181,11 @@ It's one IIFE, in sections marked `// ---------- name ----------`.
 - `wakeUp()`: on returning to the page (visibility, focus, `pageshow`), reconnect or run `checkAlive()`. That's a `ping` the server answers; a socket without an answer within 3 s is replaced. There's also a check after 15 s of silence.
 - The client id lives in `sessionStorage`, so a tab the phone reloads gets its session slot back. Transfer ids start at a random value, so a reloaded page can't collide with ids the peer remembers.
 - Files picked while disconnected are offered once the peer is back.
+- `peers` holds what we know about each other device (`newPeer()`): slot, handshake, encryption channel, send queue. In an ordinary session it has at most one entry; a different device joining replaces it. In a group, devices that drop out stay in it so their transfers can go on.
+- `showState()` updates everything on screen about the session and its devices.
 - `receive()` takes every incoming frame in order (see [Encryption](#end-to-end-encryption)) and dispatches to `onServerMessage()`, `onMode()`, `onPeerMessage()` or `onChunk()`. Peer messages are sent with `toPeer()`.
 
-**Transfers** are plain objects in `outgoing` (by id) and `incoming` (by `peerId:id`). Their states:
+**Transfers** are plain objects in `outgoing` (by id) and `incoming` (by `peer id:id`), each with one device (`t.peer`). A file we offer is a *share*, with a transfer (`parts`) per receiver and one row on screen. `share.all` means it was offered to everyone in a group: `peerReady()` offers it to newcomers too, until it's withdrawn. Transfer states:
 
 ```
 outgoing: offered ─▶ sending ─▶ finishing ─▶ done
@@ -187,7 +197,7 @@ incoming: offered ─▶ saving ─▶ receiving ─▶ checking ─▶ done
 - `OUT_ACTIVE` and `IN_ACTIVE` list the states in which a transfer can still change.
 - `paused` is a flag, not a state: the transfer waits for a reconnect (`pauseActive()`, `resumeWithPeer()`).
 
-**Sending.** `pump()` sends one transfer at a time. Each chunk is read (`file.slice().arrayBuffer()`), checksummed, sealed with encryption, and sent as header + data. A file that can't be read any more (deleted, access revoked) fails the transfer there. The loop pauses while 16 MB are unacknowledged (`MAX_INFLIGHT`). It's woken by acks (`kickPump()`), **not by timers**, because browsers throttle timers in background tabs.
+**Sending.** Each device has its own `pump()`, which sends one transfer at a time, so a slow receiver doesn't delay the others. Each chunk is read (`file.slice().arrayBuffer()`), checksummed, sealed with encryption, and sent as header + data. A file that can't be read any more (deleted, access revoked) fails the transfer there. The loop pauses while 16 MB are unacknowledged (`MAX_INFLIGHT`; 4 MB in a group). It's woken by acks (`kickPump()`), **not by timers**, because browsers throttle timers in background tabs.
 
 **Receiving.** `acceptIncoming()` picks the first writer that works. All have the same `write/close/abort` interface; `close()` may return the finished file, which the page then saves with `download()`:
 
@@ -226,6 +236,9 @@ make test   # everything; the TLS suites too when built with TLS
 | `tests/test_check.mjs` | `node --test` | `check.js`: CRC32 against zlib, fingerprints, read-back |
 | `tests/test_integration.py` | Python stdlib | Black-box HTTP/WebSocket against the binary; `--tls` runs it over verified TLS |
 | `tests/e2e.mjs` | Playwright | Desktop page + emulated iPhone + Android, real transfers; `--tls` too |
+| `tests/e2e_group.mjs` | Playwright | Group sessions with up to five pages; `--tls` too |
+
+`tests/browser.mjs` holds what both browser suites share: the browser, certificates, page mocks and helpers.
 
 Test-only dependencies: `pip install qrcode`, `cd tests && npm install`, and the `openssl` CLI.
 
@@ -240,6 +253,7 @@ What the suites cover, beyond the basics:
   - sessions: join, full, not found, client-id takeover, empty-session timeout;
   - relay of text, binary and fragmented messages, and protocol violations;
   - a 64 MB transfer, and backpressure keeping server memory flat;
+  - groups: ten devices each messaging every other, who may open and close them, slots, a slow device not stalling the rest;
   - `ping`/`pong`, the build id, the Host-header check and command-line options;
   - the redirect page: written, removed, replaced after a crash, other files left alone.
   - **TLS only:** the redirect, untrusted clients, garbage and abandoned handshakes, combined and invalid PEM files.
@@ -258,6 +272,7 @@ What the suites cover, beyond the basics:
   - running under a path behind a reverse proxy, and arriving through the redirect page;
   - session full or stale, server upgrade and restart, layout.
   - **TLS only, encryption:** every frame each page sends and receives is recorded and searched for file contents, names and the key (a plaintext session is the control); joining by QR and by typed code with a wrong and right key (and the key field's formatting); the copy button; injected, forged and reflected messages dropped; resume and reload.
+- **Groups** (`e2e_group.mjs`): sending to everyone and to chosen devices, latecomers, slow, dropping, reloading and declining devices, withdrawing files, closing the group, going back to two devices; with `--tls`, an encrypted group whose traffic is searched for names, contents and the key.
 
 Useful patterns already used in the suites:
 
@@ -276,7 +291,7 @@ Servers started by the tests run with `--quiet`. To debug the server, run it you
 ## Changing things
 
 - **New message type:** handle it in `onPeerMessage()` and send it with `toPeer()` (encrypted automatically), and add it to the [protocol list](#protocol). The server needs no change unless the server itself must answer.
-- **Binary format or other protocol changes:** both devices always run the same page, thanks to the build id. Old pages reload themselves, so there's no compatibility code to write.
+- **Binary format or other protocol changes:** all devices always run the same page, thanks to the build id. Old pages reload themselves, so there's no compatibility code to write.
 - **Anything a reconnect might lose:** decide what `resumeWithPeer()` must replay, and make the receiving side idempotent: duplicate offers, cancels and dones must be ignored.
 - **Server changes:** keep `proto.c` free of I/O and unit-test it there. Run the integration suite against an ASan build too:
   ```sh

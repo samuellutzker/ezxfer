@@ -62,9 +62,11 @@ test-integration-tls: ezxfer
 
 test-e2e: ezxfer
 	node tests/e2e.mjs ./ezxfer
+	node tests/e2e_group.mjs ./ezxfer
 
 test-e2e-tls: ezxfer
 	node tests/e2e.mjs ./ezxfer --tls
+	node tests/e2e_group.mjs ./ezxfer --tls
 
 test: test-unit test-js test-qr test-integration test-e2e $(if $(filter 1,$(TLS)),test-integration-tls test-e2e-tls)
 
