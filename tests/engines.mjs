@@ -40,6 +40,7 @@ const driver = DRIVERS[ENGINE];
 if (!driver) { console.log('usage: engines.mjs ./ezxfer firefox|webkit|safari [--tls]'); process.exit(2); }
 if (ENGINE === 'safari' && TLS) { console.log('Safari does not accept self-signed certificates in tests - skipping --tls'); await browser.close(); process.exit(0); }
 
+const SAVED = driver.noDisk ? 'verified by the page' : 'identical on disk';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(what, fn, ms = 20000) {
   for (const end = Date.now() + ms; ; await sleep(100)) {
@@ -183,7 +184,7 @@ try {
   await peers(A, 1); await enginePeers(X, 1);
   ok('joins by link', await X.run('return navigator.userAgent'));
   let via = await receive(A, X, 'to-engine.bin', big, { drop: true, via: STREAM });
-  ok('receives a file, with a dropped connection; identical on disk', `(${via})`);
+  ok('receives a file, with a dropped connection; ' + SAVED, `(${via})`);
   await send(X, A, 'from-engine.bin', big, true);
   ok('sends a file, with a dropped connection; copy identical');
   await receive(A, X, 'empty.bin', Buffer.alloc(0), { via: STREAM });
@@ -236,7 +237,7 @@ try {
     X = await open(await linkTo(A), IPHONE);
     await enginePeers(X, 1);
     via = await receive(A, X, 'as-iphone.bin', big, { drop: true, via: ['storage', 'memory'] });
-    ok('receives like an iPhone; identical on disk', `(${via})`);
+    ok('receives like an iPhone; ' + SAVED, `(${via})`);
     await X.quit(); await A.context().close();
   }
   if (lan && !TLS) {
@@ -246,7 +247,7 @@ try {
     assert(!(await X.run('return isSecureContext')), 'plain HTTP');
     via = await receive(A, X, 'plain-http.bin', big, { drop: true, via: ['memory'] });
     await send(X, A, 'plain-http2.bin', small);
-    ok('over plain HTTP from another address; identical on disk', `(${via})`);
+    ok('over plain HTTP from another address; ' + SAVED, `(${via})`);
     await X.quit(); await A.context().close();
   }
   assert(errors.length === 0, 'no errors in the Chromium pages: ' + errors.join('; '));

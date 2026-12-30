@@ -2,7 +2,7 @@
 
 Send files between a computer and a phone, or any two devices, right from the browser. Open the page, scan the QR code, pick files. No app, no account, no cloud.
 
-| Desktop | Phone | Dark mode |
+| Desktop | Phone | A group, in dark mode |
 |---|---|---|
 | ![desktop](docs/desktop.png) | ![phone](docs/phone.png) | ![dark](docs/desktop-dark.png) |
 
