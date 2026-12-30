@@ -319,7 +319,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   // reconnects with the same id gets its session slot back and transfers resume.
   // Kept in sessionStorage so it survives the tab being reloaded, which phones
   // do to background tabs (e.g. while the file picker is open).
-  const clientId = (() => {
+  let clientId = (() => {
     const fresh = randomHex(12);
     try {
       const kept = sessionStorage.getItem('ezxfer-client');
@@ -328,6 +328,15 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     } catch (_) {}
     return fresh;
   })();
+  // A closed group only lets its own devices in. So that closing the tab and opening
+  // the link again doesn't lock anyone out, the browser remembers which device it was.
+  function rememberMember() {
+    if (inGroup()) try { localStorage.setItem('ezxfer-member', JSON.stringify({ session, clientId })); } catch (_) {}
+  }
+  function wasMember(code) {  // our client id in that group, if it isn't the one we have
+    try { const m = JSON.parse(localStorage.getItem('ezxfer-member')); if (m.session === code && m.clientId !== clientId) return m.clientId; } catch (_) {}
+    return null;
+  }
   const instanceId = randomHex(8); // this page load; tells the other side when we reloaded
   let myId = '';              // how the server names us to the other devices
 
@@ -538,7 +547,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   function leave(newCode) {
     intentionalClose = true;
     const old = ws; ws = null;
-    if (old) old.close();
+    if (old) old.close(4000, 'left');  // for good, unlike a dropped connection (CLOSE_LEFT in server.c)
     forgetAll('Disconnected');
     connect(newCode || null);
   }
@@ -572,6 +581,8 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
           if (requested || maxDevices < 3) wantGroup = group === 'open';
           if (wantGroup !== (group === 'open') || e2eSession !== !!keyText) sendOptions();
         }
+        if (!inGroup()) { for (const x of shares) x.all = false; targets = null; }
+        rememberMember();
         joinUrl = m.url;
         $('code').textContent = session; $('code2').textContent = session;
         showJoinLink();
@@ -583,7 +594,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
         const id = String(m.id), known = peers.get(id);
         if (!m.connected) { if (known) peerGone(known, true); break; }
         // For two devices, a different one takes the other's place. In a group both stay.
-        if (!known && !inGroup()) for (const p of all()) forget(p, 'The other device left');
+        if (!inGroup()) for (const p of all()) if (p !== known) forget(p, 'The other device left');
         const p = known || newPeer(id);
         const wasPicking = !!p.picking;  // back from its file picker: nothing to report
         setPeerPicking(p, '');
@@ -592,7 +603,14 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
         peers.set(id, p);
         return startHandshake(p);
       }
-      case 'error':
+      case 'error': {
+        const before = (m.code === 'closed' || m.code === 'full') && wasMember(requested);
+        if (before) {  // we were in this group, in another tab: go back in as that device
+          clientId = before;
+          try { sessionStorage.setItem('ezxfer-client', clientId); } catch (_) {}
+          connect(requested);
+          break;
+        }
         // Unknown, expired or full session: start a fresh one instead
         intentionalClose = true;
         forgetAll('Session ended');
@@ -601,6 +619,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
         history.replaceState(null, '', location.pathname);
         setTimeout(() => connect(null), 100);
         break;
+      }
       case 'pong': break;
     }
   }
@@ -611,6 +630,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   async function onOptions(m) {
     const oldName = myName();
     group = m.group; e2eSession = !!m.e2e;
+    rememberMember();
     if (myName() !== oldName) readyPeers().forEach(sendInfo);  // names are for groups only
     if (!inGroup()) {
       for (const x of shares) x.all = false;  // offered to the group, not to whoever may come later

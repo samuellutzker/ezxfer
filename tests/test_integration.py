@@ -237,9 +237,9 @@ class WS:
         except (ConnectionError, OSError):
             return None
 
-    def close(self):
+    def close(self, code=1000):
         try:
-            self.send_raw(self.frame(0x8, struct.pack("!H", 1000)))
+            self.send_raw(self.frame(0x8, struct.pack("!H", code)))
         except OSError:
             pass
         self.sock.close()
@@ -724,6 +724,75 @@ def ws_group_closing(srv):
 
 
 @test
+def ws_group_shrinks_to_a_pair(srv):
+    """A closed group becomes an ordinary session once at most two devices are left."""
+    def closed(n):
+        devs = group(srv.port, n)
+        devs[0].options(group=False)
+        for d in devs:
+            assert d.recv_json()["group"] == "closed"
+        return devs
+
+    def is_pair(d):
+        assert d.recv_json() == {"type": "options", "group": "pair", "e2e": False}
+
+    # leaving on purpose (4000) counts at once, but only when it brings the group down to two
+    a, b, c, d = closed(4)
+    d.close(4000)
+    for x in (a, b, c):
+        x.expect_peer(False, "d3")
+    c.close(4000)
+    for x in (a, b):
+        x.expect_peer(False, "d2")
+        is_pair(x)
+    assert join(srv.port, a.code).hello["code"] == "full"
+    # and like in any session for two, someone else may take a free place
+    b.close(4000)
+    a.expect_peer(False)
+    e = join(srv.port, a.code, "new")
+    assert e.hello["group"] == "pair"
+    a.close(), e.close()
+
+    # a lost connection isn't leaving: the device gets the session timeout to return
+    a, b, c = closed(3)
+    c.sock.close()
+    a.expect_peer(False), b.expect_peer(False)
+    c = join(srv.port, a.code, "d2")
+    assert c.hello["group"] == "closed", c.hello
+    a.expect_peer(True), b.expect_peer(True)
+    t0 = time.time()
+    c.sock.close()
+    for x in (a, b):
+        x.expect_peer(False)
+        is_pair(x)
+    assert time.time() - t0 > SESSION_TIMEOUT - 1.1, time.time() - t0
+    a.close(), b.close()
+
+    # members are never locked out: one that returns later makes it a group again
+    a, b, c = closed(3)
+    c.close(4000)
+    for x in (a, b):
+        x.expect_peer(False)
+        is_pair(x)
+    assert join(srv.port, a.code, "stranger").hello["code"] == "full"
+    c = join(srv.port, a.code, "d2")
+    assert c.hello["group"] == "closed", c.hello
+    for x in (a, b):  # told before the third device appears
+        assert x.recv_json()["group"] == "closed"
+        x.expect_peer(True, "d2")
+    for x in (a, b, c):
+        x.close()
+
+    # an open group stays open, however few are left
+    a, b, c = group(srv.port, 3)
+    b.close(4000), c.close(4000)
+    a.expect_peer(False), a.expect_peer(False)
+    a.send_server('{"type":"ping"}')
+    assert a.recv_json() == {"type": "pong"}
+    a.close()
+
+
+@test
 def ws_group_slots_are_recycled(srv):
     """Many devices may come and go; a slot is reused as late as possible."""
     a, b = group(srv.port, 2)
@@ -731,7 +800,7 @@ def ws_group_slots_are_recycled(srv):
     for i in range(20):
         x = join(srv.port, a.code, f"guest{i}")
         slots.append(x.hello["slot"])
-        x.sock.close()
+        x.close(4000)
         a.expect_peer(True), a.expect_peer(False)
     own = {a.hello["slot"], b.hello["slot"]}
     assert not own & set(slots) and all(len(set(slots[i:i + 8])) == 8 for i in range(12)), slots
@@ -894,8 +963,19 @@ def test_max_devices():
         srv.stop()
     srv = Server("-m", "3")
     try:
-        devs = group(srv.port, 3)
-        assert join(srv.port, devs[0].code).hello["code"] == "full"
+        a, b, c = group(srv.port, 3)
+        assert join(srv.port, a.code).hello["code"] == "full"
+        # the place of a device that lost its connection is kept...
+        c.sock.close()
+        a.expect_peer(False)
+        assert join(srv.port, a.code, "newcomer").hello["code"] == "full"
+        c = join(srv.port, a.code, "d2")
+        assert c.hello["group"] == "open"
+        # ...but not that of one that left
+        a.expect_peer(True)
+        c.close(4000)
+        a.expect_peer(False)
+        assert join(srv.port, a.code, "newcomer").hello["group"] == "open"
     finally:
         srv.stop()
     # 2: no groups, whatever the page asks for

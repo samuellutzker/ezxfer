@@ -69,7 +69,12 @@ All socket I/O goes through `io_read()` / `io_write()`, which hide plain versus 
 - A device that left keeps its slot until a newcomer needs it; `session_free_slot()` reuses slots as late as possible.
 - An empty session is kept for `--session-timeout` seconds, so devices can come back.
 
-**Groups.** `session.group` is `PAIR` (two devices), `GROUP_OPEN` (up to `--max-devices`; 2 turns groups off) or `GROUP_CLOSED` (only devices that were in it may return). Only the session's owner, the device that opened it, can change it, with `options`. Turning the group off with more than two devices connected closes it; with two or fewer it's an ordinary session again.
+**Groups.** `session.group` is `PAIR` (two devices), `GROUP_OPEN` (up to `--max-devices`; 2 turns groups off) or `GROUP_CLOSED` (only devices that were in it may return). Only the session's owner, the device that opened it, can change it, with `options`. Turning the group off with more than two devices connected closes it; with two or fewer it's an ordinary session again. `session_shrink()` does the same when devices leave a closed group. A device counts as gone at once if its user pressed Disconnect (close code 4000), after 15 s if its page was closed (1001, which a reload sends too), and after `--session-timeout` if its connection was lost: until then it must find the group as it was.
+
+Members of a group are never locked out, as long as the session exists:
+- `dev[].member` marks devices that were there while it was a group. If one returns to a group that shrank to two, the session becomes a closed group again.
+- While the group is open, a newcomer can't take the place of a device that only lost its connection (`session_members()`).
+- The page remembers its client id per group in `localStorage`. If a new tab is refused (`closed`, `full`), it joins again with that id: closing the tab and opening the link again leads back in.
 
 **Join URL.** `public_origin()` builds the URL in `hello` and in the QR code:
 - `--url`, if given;

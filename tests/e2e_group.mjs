@@ -130,7 +130,7 @@ try {
   assert((await state(C, 'maybe.txt')) === 'offered', 'still open for Carla');
   await row(A, 'outList', 'maybe.txt').getByRole('button', { name: 'Stop sharing' }).click();
   await row(C, 'inList', 'maybe.txt').locator('.st-err', { hasText: 'Cancelled' }).waitFor();
-  const E = await device('E', link);
+  let E = await device('E', link);
   await connectedTo(E, 4);
   await row(E, 'inList', 'film.mp4').waitFor();
   assert(!(await offered(E, 'maybe.txt')), 'a withdrawn file is not offered to newcomers');
@@ -156,6 +156,14 @@ try {
   await connectedTo(D, 4);
   assert((await D.evaluate(() => window.ezxfer.group)) === 'closed', 'Dora is back in the closed group');
   await X.context().close();
+  // tab closed, link opened again in the same browser: a new page, but the same device
+  const eCtx = E.context();
+  await E.close();
+  await connectedTo(B, 3);
+  E = await eCtx.newPage(); watch(E, 'E again');
+  await E.goto(link);
+  await E.waitForFunction((s) => window.ezxfer && window.ezxfer.session === s, new URL(link).searchParams.get('s'));
+  await connectedTo(E, 4); await connectedTo(B, 4);
   // the group outlives the device that opened it
   await A.context().close();
   for (const p of [B, C, D, E]) await connectedTo(p, 3);
@@ -168,7 +176,38 @@ try {
   const wide = await D.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   assert(wide <= 0, `no horizontal overflow on a phone (${wide}px)`);
   await D.screenshot({ path: path.join(OUT, 'group-phone.png'), fullPage: true });
-  for (const p of [B, C, D, E]) await p.context().close();
+
+  // ---------- a closed group that shrinks to two is an ordinary session again ----------
+  await E.click('#leaveBtn');
+  await connectedTo(B, 2);
+  assert((await B.evaluate(() => window.ezxfer.group)) === 'closed' && await B.isVisible('#myName'), 'three left: still a group');
+  await C.evaluate(() => window.ezxfer.dropConnection(false));  // losing the connection is not leaving
+  await connectedTo(B, 1); await connectedTo(B, 2);
+  assert((await B.evaluate(() => window.ezxfer.group)) === 'closed', 'still a group');
+  await D.context().close();  // tab closed: might be a reload, so it takes a moment
+  for (const p of [B, C]) {
+    await p.waitForFunction(() => window.ezxfer.group === 'pair', null, { timeout: 25000 });
+    assert(await p.isHidden('#devices') && await p.isHidden('#targets'), 'no device list, name field or choice of receivers');
+    await p.waitForFunction(() => document.getElementById('pillText').textContent === 'Connected' &&
+      document.getElementById('peerName').textContent === 'Linux computer');
+  }
+  const two = randomBytes(200000);
+  await C.setInputFiles('#fileInput', file('just-us.bin', two));
+  await accept(B, 'just-us.bin'); await saved(B, 'just-us.bin', two);
+  await C.click('#leaveBtn');
+  await B.waitForFunction(() => document.getElementById('pillText').textContent === 'Waiting for device');
+  assert(await B.isHidden('#devices'), 'alone: no name field either');
+  // someone who had left comes back: a group again, with everyone in it
+  const F = await eCtx.newPage(); watch(F, 'E returns');
+  await C.goto(link);
+  await connectedTo(C, 1);
+  await F.goto(link);
+  for (const p of [B, C, F]) { await connectedTo(p, 2); assert((await p.evaluate(() => window.ezxfer.group)) === 'closed', 'a closed group again'); }
+  await B.setInputFiles('#fileInput', file('welcome-back.bin', two));
+  for (const p of [C, F]) { await accept(p, 'welcome-back.bin'); await saved(p, 'welcome-back.bin', two); }
+  ok('a member that returns after the group shrank to two is let in again');
+  ok('a closed group with two devices left turns into an ordinary session; a dropped connection does not count as leaving');
+  for (const p of [B, C, E]) await p.context().close();
 
   // ---------- back to two devices ----------
   const P = await device('P', home);
