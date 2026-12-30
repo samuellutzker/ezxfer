@@ -22,6 +22,7 @@ How the code fits together, and what to know before changing it. User-facing doc
 |---|---|
 | `src/main.c` | Option parsing → `server_config` → `server_run()` |
 | `src/server.c` | Event loop, connections, sessions, HTTP routes, relay, startup banner |
+| `src/room.c/.h` | Who is in a session, who may join, when a group ends; no I/O, time is passed in |
 | `src/redirect.c` | The page that `--redirect-page` keeps in another server's web root |
 | `src/proto.c` | Pure parsing: HTTP request head, query strings, WebSocket frames (unit-tested) |
 | `src/tls.c` | OpenSSL behind a tiny non-blocking API (`tls_read/write/handshake/pending`) |
@@ -66,14 +67,14 @@ All socket I/O goes through `io_read()` / `io_write()`, which hide plain versus 
 - `?s=CODE` joins an existing session; without it, a new session is created.
 - `?c=<client id>` identifies the page. A join whose client id matches an occupied slot **replaces** that connection (closed with 4001), because the device reconnected before the server noticed the old connection died.
 - The client id is as good as a password for the slot, so other devices never see it. They get a hash of it (`public_id()`), which also names the devices in the encryption.
-- A device that left keeps its slot until a newcomer needs it; `session_free_slot()` reuses slots as late as possible.
+- A device that left keeps its slot until a newcomer needs it; `free_slot()` reuses slots as late as possible.
 - An empty session is kept for `--session-timeout` seconds, so devices can come back.
 
-**Groups.** `session.group` is `PAIR` (two devices), `GROUP_OPEN` (up to `--max-devices`; 2 turns groups off) or `GROUP_CLOSED` (only devices that were in it may return). Only the session's owner, the device that opened it, can change it, with `options`. Turning the group off with more than two devices connected closes it; with two or fewer it's an ordinary session again. `session_shrink()` does the same when devices leave a closed group. A device counts as gone at once if its user pressed Disconnect (close code 4000), after 15 s if its page was closed (1001, which a reload sends too), and after `--session-timeout` if its connection was lost: until then it must find the group as it was.
+**Groups.** These rules are in `room.c`. `room.group` is `PAIR` (two devices), `GROUP_OPEN` (up to `--max-devices`; 2 turns groups off) or `GROUP_CLOSED` (only devices that were in it may return). Only the session's owner, the device that opened it, can change it, with `options`. Turning the group off with more than two devices connected closes it; with two or fewer it's an ordinary session again. `room_shrink()` does the same when devices leave a closed group. A device counts as gone at once if its user pressed Disconnect (close code 4000), after 15 s if its page was closed (1001, which a reload sends too), and after `--session-timeout` if its connection was lost: until then it must find the group as it was.
 
 Members of a group are never locked out, as long as the session exists:
 - `dev[].member` marks devices that were there while it was a group. If one returns to a group that shrank to two, the session becomes a closed group again.
-- While the group is open, a newcomer can't take the place of a device that only lost its connection (`session_members()`).
+- While the group is open, a newcomer can't take the place of a device that only lost its connection (`room_members()`).
 - The page remembers its client id per group in `localStorage`. If a new tab is refused (`closed`, `full`), it joins again with that id: closing the tab and opening the link again leads back in.
 
 **Join URL.** `public_origin()` builds the URL in `hello` and in the QR code:
@@ -234,7 +235,8 @@ make test   # everything; the TLS suites too when built with TLS
 
 | Suite | Tool | What it covers |
 |---|---|---|
-| `tests/test_unit.c` | C, ASan/UBSan | `proto.c`, `sha1.c` |
+| `tests/test_unit.c` | C, ASan/UBSan | `proto.c`, `sha1.c`, `room.c` (with a made-up clock, so the time limits are tested exactly) |
+| `tests/engines.mjs` | Firefox, WebKit or Safari with Chromium as the other device | transfers with drops, files on disk, reload, closed tab, groups, encryption, the fallbacks iPhones use. Run with `make test-firefox` / `make test-webkit`; not part of `make test`, as it needs those browsers and their WebDriver programs |
 | `tests/test_qr_reference.py` | python-qrcode, jsQR | `qr.js` output bit for bit, plus decodability |
 | `tests/test_crypto.mjs` | `node --test` | `e2e.js`: keys, derivation, sealing, tampering, key checks |
 | `tests/test_qr_js.mjs` | `node --test` | `qr.js`: capacities, structure, levels and masks, its SVG |
