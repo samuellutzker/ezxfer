@@ -2,8 +2,8 @@
 //   node tests/engines.mjs ./ezxfer firefox|webkit|safari [--tls]
 // Playwright's own Firefox and WebKit are patched builds that need a download, so this
 // drives installed browsers through WebDriver:
-//   firefox  needs firefox and geckodriver
-//   webkit   needs WebKitGTK's WebKitWebDriver and MiniBrowser (Debian: webkit2gtk-driver)
+//   firefox  needs firefox and geckodriver (macOS: brew install geckodriver)
+//   webkit   Linux only: needs WebKitGTK's WebKitWebDriver and MiniBrowser (Debian: webkit2gtk-driver)
 //   safari   macOS, after `safaridriver --enable`; downloads aren't checked on disk
 // Paths can be given with FIREFOX, GECKODRIVER, WEBKITDRIVER, MINIBROWSER. Linux needs a
 // display, e.g. xvfb-run.
@@ -38,6 +38,7 @@ const DRIVERS = {
 };
 const driver = DRIVERS[ENGINE];
 if (!driver) { console.log('usage: engines.mjs ./ezxfer firefox|webkit|safari [--tls]'); process.exit(2); }
+if (ENGINE === 'safari' && TLS) { console.log('Safari does not accept self-signed certificates in tests - skipping --tls'); await browser.close(); process.exit(0); }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(what, fn, ms = 20000) {
@@ -50,13 +51,13 @@ async function until(what, fn, ms = 20000) {
 
 // ---------- a minimal WebDriver client: one browser per page ----------
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/_proxy$/i.test(k)));
-Object.assign(env, { HOME: downloads, WEBKIT_DISABLE_COMPOSITING_MODE: '1' });
+if (ENGINE !== 'safari') Object.assign(env, { HOME: downloads, WEBKIT_DISABLE_COMPOSITING_MODE: '1' });
 const running = new Set();
 async function open(url, ua) {
   const port = await freePort();
   const proc = spawn(driver.cmd, driver.args(String(port)), { env, stdio: 'ignore' });
   let failed = null;
-  proc.on('error', (e) => { failed = e; });
+  proc.on('error', (e) => { failed = new Error(`cannot run ${driver.cmd} (${e.code}); see the top of tests/engines.mjs for what is needed`); });
   running.add(proc);
   const call = async (method, p, body) => {
     const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(60000) });

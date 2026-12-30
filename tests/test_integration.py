@@ -73,11 +73,9 @@ class Server:
         raise RuntimeError("server did not start")
 
     def rss_kb(self):
-        with open(f"/proc/{self.proc.pid}/status") as f:
-            for line in f:
-                if line.startswith("VmRSS:"):
-                    return int(line.split()[1])
-        return 0
+        # ps rather than /proc, which macOS doesn't have
+        out = subprocess.run(["ps", "-o", "rss=", "-p", str(self.proc.pid)], capture_output=True, check=True)
+        return int(out.stdout)
 
     def stop(self):
         self.proc.terminate()

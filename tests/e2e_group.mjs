@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BIN, OUT, SCHEME, TLS, assert, browser, certArgs, devices, errors, freePort,
+import { THIS_COMPUTER, BIN, OUT, SCHEME, TLS, assert, browser, certArgs, devices, errors, freePort,
   mockSavePicker, ok, passed, recordFrames, row, sha, watch } from './browser.mjs';
 
 const port = await freePort();
@@ -188,8 +188,8 @@ try {
   for (const p of [B, C]) {
     await p.waitForFunction(() => window.ezxfer.group === 'pair', null, { timeout: 25000 });
     assert(await p.isHidden('#devices') && await p.isHidden('#targets'), 'no device list, name field or choice of receivers');
-    await p.waitForFunction(() => document.getElementById('pillText').textContent === 'Connected' &&
-      document.getElementById('peerName').textContent === 'Linux computer');
+    await p.waitForFunction((name) => document.getElementById('pillText').textContent === 'Connected' &&
+      document.getElementById('peerName').textContent === name, THIS_COMPUTER);
   }
   const two = randomBytes(200000);
   await C.setInputFiles('#fileInput', file('just-us.bin', two));
@@ -221,12 +221,12 @@ try {
   await rename(P, 'Paula');
   await shownName(Q, 'Paula');
   await P.uncheck('#groupToggle');
-  await Q.waitForFunction(() => window.ezxfer.group === 'pair' && document.getElementById('peerName').textContent === 'Linux computer');
+  await Q.waitForFunction((name) => window.ezxfer.group === 'pair' && document.getElementById('peerName').textContent === name, THIS_COMPUTER);
   await P.check('#groupToggle');
   await shownName(Q, 'Paula');
   await rename(P, '');  // emptied: back to the device type
-  await Q.waitForFunction(() => /^Linux computer/.test(window.ezxfer.peers()[0].name));
-  assert((await P.inputValue('#myName')) === 'Linux computer', 'the field shows it');
+  await Q.waitForFunction((name) => window.ezxfer.peers()[0].name.startsWith(name), THIS_COMPUTER);
+  assert((await P.inputValue('#myName')) === THIS_COMPUTER, 'the field shows it');
   await rename(P, 'Paula');
   await P.uncheck('#groupToggle');
   await Q.waitForFunction(() => window.ezxfer.group === 'pair');
@@ -235,7 +235,7 @@ try {
   await P.waitForFunction(() => !window.ezxfer.connected);
   const R = await device('R', code);
   await connectedTo(R, 1); await connectedTo(P, 1);
-  await R.waitForFunction(() => document.getElementById('peerName').textContent === 'Linux computer');
+  await R.waitForFunction((name) => document.getElementById('peerName').textContent === name, THIS_COMPUTER);
   await new Promise((r) => setTimeout(r, 300));
   assert(!(await offered(R, 'for-the-group.txt')), 'what was offered to the group is not offered to someone else later');
   for (const p of [P, R]) await p.context().close();

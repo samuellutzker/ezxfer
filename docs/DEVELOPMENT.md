@@ -236,7 +236,7 @@ make test   # everything; the TLS suites too when built with TLS
 | Suite | Tool | What it covers |
 |---|---|---|
 | `tests/test_unit.c` | C, ASan/UBSan | `proto.c`, `sha1.c`, `room.c` (with a made-up clock, so the time limits are tested exactly) |
-| `tests/engines.mjs` | Firefox, WebKit or Safari with Chromium as the other device | transfers with drops, files on disk, reload, closed tab, groups, encryption, the fallbacks iPhones use. Run with `make test-firefox` / `make test-webkit`; not part of `make test`, as it needs those browsers and their WebDriver programs |
+| `tests/engines.mjs` | Firefox, WebKit or Safari with Chromium as the other device | transfers with drops, files on disk, reload, closed tab, groups, encryption, the fallbacks iPhones use. Run with `make test-firefox`, `make test-webkit` (Linux) or `make test-safari` (macOS); not part of `make test`, as it needs those browsers and their WebDriver programs |
 | `tests/test_qr_reference.py` | python-qrcode, jsQR | `qr.js` output bit for bit, plus decodability |
 | `tests/test_crypto.mjs` | `node --test` | `e2e.js`: keys, derivation, sealing, tampering, key checks |
 | `tests/test_qr_js.mjs` | `node --test` | `qr.js`: capacities, structure, levels and masks, its SVG |
@@ -247,7 +247,7 @@ make test   # everything; the TLS suites too when built with TLS
 
 `tests/browser.mjs` holds what both browser suites share: the browser, certificates, page mocks and helpers.
 
-Test-only dependencies: `pip install qrcode`, `cd tests && npm install`, and the `openssl` CLI.
+Test-only dependencies: the `openssl` CLI, `pip install qrcode`, and `cd tests && npm install && npx playwright install chromium`.
 
 What the suites cover, beyond the basics:
 - **Unit:**

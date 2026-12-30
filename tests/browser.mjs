@@ -17,7 +17,14 @@ function load(name) {
   return null;
 }
 const pw = load('playwright');
-if (!pw) { console.log('playwright not installed - skipping e2e tests'); process.exit(0); }
+// `make test` goes on without a browser; the engine tests were asked for, so there it's an error.
+function noBrowser(what) {
+  const wanted = path.basename(process.argv[1]) === 'engines.mjs';
+  console.log(`${what} not installed - ${wanted ? 'needed for these tests' : 'skipping browser tests'}. To install it:\n` +
+    '  (cd tests && npm install && npx playwright install chromium)');
+  process.exit(wanted ? 1 : 0);
+}
+if (!pw) noBrowser('Playwright');
 const { chromium } = pw.mod;
 export const { devices } = pw.mod;
 export const jsqr = load('jsqr');
@@ -46,10 +53,14 @@ export function ok(name, extra = '') { passed++; console.log(`  ok  ${name}${ext
 export const E2E_wrongKey = (k) => (k[0] === 'A' ? 'B' : 'A') + k.slice(1);
 export function assert(c, msg) { if (!c) throw new Error('assertion failed: ' + msg); }
 
+// What the page calls this computer (deviceName() in index.html).
+export const THIS_COMPUTER = { darwin: 'Mac', win32: 'Windows PC' }[process.platform] || 'Linux computer';
+
 export const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => res(p)); }); });
 
 // Talk to the server directly even if an HTTP(S)_PROXY is configured.
 const browserEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/_proxy$/i.test(k)));
+if (!fs.existsSync(chromium.executablePath())) noBrowser('Chromium for Playwright');
 export const browser = await chromium.launch({
   args: ['--no-proxy-server', ...(spki ? [`--ignore-certificate-errors-spki-list=${spki}`] : [])], env: browserEnv });
 export const errors = [];

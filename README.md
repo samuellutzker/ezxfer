@@ -147,4 +147,4 @@ Each receiver gets its own transfer, so nobody waits for a slower device. It als
 make test   # unit, QR, integration and browser tests
 ```
 
-The tests need a few test-only tools: `pip install qrcode`, `cd tests && npm install` (Playwright, jsQR) and the `openssl` command. The [developer guide](docs/DEVELOPMENT.md) explains the architecture, the protocol and the test suites.
+The tests need a few test-only tools: the `openssl` command, `pip install qrcode`, and Playwright with its Chromium: `cd tests && npm install && npx playwright install chromium`. Suites whose tools are missing are skipped. The [developer guide](docs/DEVELOPMENT.md) explains the architecture, the protocol and the test suites.

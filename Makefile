@@ -14,7 +14,7 @@ ifeq ($(TLS),1)
 endif
 LIBSRCS := src/proto.c src/room.c src/sha1.c
 
-.PHONY: all clean test test-unit test-js test-qr test-integration test-integration-tls test-e2e test-e2e-tls test-firefox test-webkit
+.PHONY: all clean test test-unit test-js test-qr test-integration test-integration-tls test-e2e test-e2e-tls test-firefox test-webkit test-safari
 
 all: ezxfer
 
@@ -68,8 +68,8 @@ test-e2e-tls: ezxfer
 	node tests/e2e.mjs ./ezxfer --tls
 	node tests/e2e_group.mjs ./ezxfer --tls
 
-# Firefox and WebKit; not part of `test`, see tests/engines.mjs for what they need
-test-firefox test-webkit: ezxfer
+# Other browser engines; not part of `test`, see tests/engines.mjs for what they need
+test-firefox test-webkit test-safari: ezxfer
 	node tests/engines.mjs ./ezxfer $(@:test-%=%)
 	$(if $(filter 1,$(TLS)),node tests/engines.mjs ./ezxfer $(@:test-%=%) --tls)
 
