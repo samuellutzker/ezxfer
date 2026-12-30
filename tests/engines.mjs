@@ -124,11 +124,45 @@ async function receive(from, page, name, data, { drop, via }) {
   }
   return used;
 }
+// Can the page read a file chosen through the driver? Asked with a file input of our own,
+// so that a sandboxed browser that can't isn't mistaken for a fault of the page.
+let readable = null;
+async function canReadFiles(page, file) {
+  if (readable !== null || !fs.statSync(file).size) return readable !== false;
+  await page.run("const i = document.createElement('input'); i.type = 'file'; i.id = 'probe'; document.body.prepend(i);");
+  await page.type('#probe', file);
+  // again after clearing the input, as the page does
+  await page.run(`const i = document.getElementById('probe'), f = i.files[0];
+    const read = () => f.slice(0, 1000).arrayBuffer().then((b) => 'read ' + b.byteLength, (e) => e.name + ': ' + e.message);
+    read().then((first) => { i.value = ''; return read().then((then) => { window.__probe = first + ', then ' + then; }); });`);
+  const result = await page.wait('window.__probe');
+  await page.run("document.getElementById('probe').remove();");
+  readable = result.startsWith('read 1000');
+  console.log(`  --  a file chosen through the driver: ${result}${readable ? '' : '; sending files made in the page instead'}`);
+  return readable;
+}
+// Chooses a file whose content is handed to the page by script.
+async function chooseMade(page, name, data) {
+  await page.run('window.__parts = [];');
+  for (let i = 0; i < data.length; i += 3 << 20) {
+    await page.run('window.__parts.push(Uint8Array.from(atob(arguments[0]), (c) => c.charCodeAt(0)));', data.subarray(i, i + (3 << 20)).toString('base64'));
+  }
+  await page.run(`const d = new DataTransfer(), i = document.getElementById('fileInput');
+    d.items.add(new File(window.__parts, arguments[0])); i.files = d.files;
+    i.dispatchEvent(new Event('change', { bubbles: true }));`, name);
+}
+// What both pages show, for failures that can't be watched.
+const SHOWN = `return JSON.stringify({ transfers: window.ezxfer.transfers(), connections: window.ezxfer.connections,
+  pill: document.getElementById('pillText').textContent, hidden: document.hidden,
+  rows: [...document.querySelectorAll('.item')].map((r) => r.textContent.replace(/\\s+/g, ' ').trim()),
+  toasts: [...document.querySelectorAll('.toast')].map((t) => t.textContent) }, null, 1)`;
+
 // The engine sends, Chromium receives.
 async function send(page, to, name, data, drop) {
   const file = path.join(home, name);
   fs.writeFileSync(file, data);
-  await page.type('#fileInput', file);
+  if (await canReadFiles(page, file)) await page.type('#fileInput', file);
+  else await chooseMade(page, name, data);
   await row(to, 'inList', name).getByRole('button', { name: 'Accept' }).click();
   if (drop) {
     await to.waitForFunction((n) => window.ezxfer.transfers().find((t) => t.name === n).bytes > 1e6, name);
@@ -139,13 +173,13 @@ async function send(page, to, name, data, drop) {
 }
 
 // ---------- tests ----------
-let code = 0;
+let code = 0, A, X;
 try {
   const big = randomBytes(40 * 1024 * 1024 + 3), small = randomBytes(300001);
   // with a self-signed certificate browsers may refuse the service worker that streaming needs
   const STREAM = TLS || ENGINE === 'safari' ? ['stream', 'storage', 'memory'] : ['stream'];
 
-  let A = await chromium(), X = await open(await linkTo(A));
+  A = await chromium(); X = await open(await linkTo(A));
   await peers(A, 1); await enginePeers(X, 1);
   ok('joins by link', await X.run('return navigator.userAgent'));
   let via = await receive(A, X, 'to-engine.bin', big, { drop: true, via: STREAM });
@@ -218,6 +252,8 @@ try {
   assert(errors.length === 0, 'no errors in the Chromium pages: ' + errors.join('; '));
 } catch (e) {
   console.error(e);
+  if (X) console.log(`${ENGINE} page:`, await X.run(SHOWN).catch((x) => x.message));
+  if (A) console.log('Chromium page:', await A.evaluate(`(() => { ${SHOWN} })()`).catch((x) => x.message));
   code = 1;
 }
 console.log(`${ENGINE} tests: ${passed} passed${code ? ', FAILED' : ''}`);

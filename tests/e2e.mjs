@@ -302,8 +302,9 @@ try {
     new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => window.__toasts.push(n.textContent))))
       .observe(document.getElementById('toasts'), { childList: true });
   });
-  const reconnectToasts = (page) => page.evaluate(() => window.__toasts.filter((t) => /reconnect/i.test(t)));
-  await recordToasts(B);
+  // new ones only: the message about the drop before this may still be on screen
+  const newToasts = (page, about) => page.evaluate((s) => window.__toasts.filter((t) => t.toLowerCase().includes(s)), about);
+  await recordToasts(A); await recordToasts(B);
   const [chooser] = await Promise.all([B.waitForEvent('filechooser'), B.click('#drop')]);
   await A.waitForFunction(() => document.getElementById('pillText').textContent === 'Choosing files…');
   // Android drops the connection while its picker is open and can't reconnect
@@ -314,7 +315,7 @@ try {
   await new Promise((r) => setTimeout(r, 3000));
   assert(await A.evaluate(() => document.body.classList.contains('connected')), 'stays on the transfer screen');
   assert((await A.textContent('#pillText')) === 'Choosing files…', 'pill says choosing files');
-  assert((await A.locator('.toast', { hasText: 'disconnected' }).count()) === 0, 'no disconnect message');
+  assert((await newToasts(A, 'disconnected')).length === 0, 'no disconnect message');
   await phoneCtx.setOffline(false);
   const chosen = randomBytes(250000);
   await chooser.setFiles({ name: 'chosen.jpg', mimeType: 'image/jpeg', buffer: chosen });
@@ -322,13 +323,13 @@ try {
   await A.waitForFunction(() => window.__saved['chosen.jpg']);
   assert((await A.evaluate(() => window.__saved['chosen.jpg'].sha)) === sha(chosen), 'chosen file intact');
   assert((await A.textContent('#pillText')) === 'Connected', 'pill back to connected');
-  assert((await A.locator('.toast', { hasText: 'disconnected' }).count()) === 0, 'still no disconnect message');
-  assert((await reconnectToasts(B)).length === 0, 'the phone says nothing either: ' + await reconnectToasts(B));
+  assert((await newToasts(A, 'disconnected')).length === 0, 'still no disconnect message');
+  assert((await newToasts(B, 'reconnect')).length === 0, 'the phone says nothing either: ' + await newToasts(B, 'reconnect'));
   ok('connection lost while choosing files shows "Choosing files…", not a disconnect');
 
   // ...whereas losing the connection otherwise (e.g. app backgrounded) is reported
   await B.evaluate(() => window.ezxfer.dropConnection(false));
-  await A.locator('.toast', { hasText: 'Device disconnected' }).waitFor({ timeout: 5000 });
+  await A.waitForFunction(() => window.__toasts.some((t) => t.includes('Device disconnected')), null, { timeout: 5000 });
   await B.waitForFunction(() => document.body.classList.contains('connected'));
   await A.waitForFunction(() => document.body.classList.contains('connected'));
   ok('connection lost otherwise is reported as a disconnect');
@@ -363,7 +364,7 @@ try {
   await B.evaluate(() => window.dispatchEvent(new Event('focus')));  // back from the prompt
   await A.waitForFunction(() => window.ezxfer.connected && document.getElementById('pillText').textContent === 'Connected');
   await row(A, 'outList', 'to-phone.pdf').locator('.st-done').waitFor();
-  assert((await reconnectToasts(B)).length === 0, 'the phone says nothing either: ' + await reconnectToasts(B));
+  assert((await newToasts(B, 'reconnect')).length === 0, 'the phone says nothing either: ' + await newToasts(B, 'reconnect'));
   ok('phone choosing a save location: connection loss shows as "Choosing where to save…", not a disconnect');
 
   // without a prompt (page not left), the announcement is withdrawn after 3 s
