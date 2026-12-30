@@ -28,6 +28,9 @@ static void usage(const char *prog)
             "  -r, --redirect-page FILE\n"
             "                     while running, keep an HTML page at FILE that sends\n"
             "                     visitors here (for the web root of another server)\n"
+            "  -m, --max-devices N\n"
+            "                     how many devices a group session may have, 2 to 64\n"
+            "                     (default 10; 2 turns group sessions off)\n"
             "  -t, --session-timeout SECONDS\n"
             "                     how long a session waits for its devices to\n"
             "                     reconnect after both dropped (default 120)\n"
@@ -56,13 +59,17 @@ static int int_arg(const char *what, const char *v, long min, long max, int *out
 
 int main(int argc, char **argv)
 {
-    server_config cfg = {.bind_addr = "0.0.0.0", .port = 8080, .session_timeout = 120};
+    server_config cfg = {.bind_addr = "0.0.0.0", .port = 8080, .max_devices = 10, .session_timeout = 120};
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         const char **str = NULL; /* string-valued option to fill */
         if (v && is_opt(a, "-p", "--port")) {
             if (int_arg("port", v, 1, 65535, &cfg.port) < 0)
+                return 2;
+            i++;
+        } else if (v && is_opt(a, "-m", "--max-devices")) {
+            if (int_arg("number of devices", v, 2, MAX_DEVICES, &cfg.max_devices) < 0)
                 return 2;
             i++;
         } else if (v && is_opt(a, "-t", "--session-timeout")) {

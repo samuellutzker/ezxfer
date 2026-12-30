@@ -229,6 +229,33 @@ try {
     for (const p of [H, L, ...K]) await p.context().close();
   }
 
+  // ---------- --max-devices ----------
+  for (const max of [12, 2]) {
+    const p2 = await freePort();
+    const srv = spawn(BIN, ['-p', String(p2), '--quiet', '--max-devices', String(max), ...certArgs], { stdio: 'inherit' });
+    try {
+      await new Promise((r) => setTimeout(r, 300));
+      const base = `${SCHEME}://127.0.0.1:${p2}/`, M = await device('M', base);
+      if (max === 2) {
+        assert(await M.isHidden('#groupBox'), 'no group option when the server allows only two devices');
+      } else {
+        await M.check('#groupToggle');
+        assert((await M.textContent('#groupHint')).includes('Up to 12 devices'), 'limit shown');
+        // twelve pages; the last ones have addresses beyond "9"
+        const pages = [M];
+        for (let i = 1; i < max; i++) pages.push(await device('M' + i, `${base}?s=${await M.evaluate(() => window.ezxfer.session)}`));
+        for (const p of pages) await connectedTo(p, max - 1);
+        const data = randomBytes(1500000), last = pages.at(-1), before = pages.at(-2);
+        await last.setInputFiles('#fileInput', file('to-all.bin', data));
+        await Promise.all([M, before].map((p) => accept(p, 'to-all.bin')));
+        await Promise.all([M, before].map((p) => saved(p, 'to-all.bin', data)));
+        await Promise.all(pages.slice(1).map((p) => p.context().close()));
+      }
+      await M.context().close();
+    } finally { srv.kill('SIGTERM'); }
+  }
+  ok('--max-devices: groups beyond ten devices, or none at all');
+
   const real = errors.filter((e) => !/WebSocket|ERR_CONNECTION|Failed to load resource/.test(e));
   assert(real.length === 0, 'no page errors:\n' + real.join('\n'));
   ok('no JavaScript errors in any page');

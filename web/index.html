@@ -306,7 +306,8 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   let keyText = null, keyOwn = false, wantE2E = false;
   // Session options, kept by the server. The device that opened the session (`owner`) sets them.
   let owner = false, wantGroup = false;
-  let group = 'pair';        // 'pair': two devices; 'open': up to ten; 'closed': a group nobody new can join
+  let maxDevices = 10;       // in a group; 2: the server doesn't allow groups (--max-devices)
+  let group = 'pair';        // 'pair': two devices; 'open': up to maxDevices; 'closed': a group nobody new can join
   let e2eSession = false;    // the server says a key is needed
   const inGroup = () => group !== 'pair';
   let rejected = 0;      // dropped incoming messages that weren't sealed with the key (exposed for tests)
@@ -328,7 +329,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     return fresh;
   })();
   const instanceId = randomHex(8); // this page load; tells the other side when we reloaded
-  let myId = '', mySlot = 0;  // how the server names us to the other devices
+  let myId = '';              // how the server names us to the other devices
 
   // The other devices in the session, by id. A device that drops out stays here:
   // when it returns, its transfers go on.
@@ -404,11 +405,12 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   // ---------- talking to the network ----------
   // Only inClear() and wire() write to the socket. A message for another device
   // starts with one character, its slot; the server replaces that with ours.
+  const address = (p) => String.fromCharCode(48 + p.slot);  // '0', '1', ... as in server.c
   // inClear(): for the server (ping, session options) and the encryption
   // handshake with device `p`. None of it says anything about files.
   function inClear(obj, p) {
     if (!(p ? ['mode'] : ['ping', 'options']).includes(obj.type)) throw new Error('not to be sent in clear: ' + obj.type);
-    if (ws && ws.readyState === 1) ws.send((p ? p.slot : '') + JSON.stringify(obj));
+    if (ws && ws.readyState === 1) ws.send((p ? address(p) : '') + JSON.stringify(obj));
   }
   // wire(): everything else for device `p`. In an encrypted session it takes
   // nothing but E2E.Sealed boxes, which only e2e.js can make: plaintext can't
@@ -419,7 +421,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
       if (!(payload instanceof E2E.Sealed)) throw new Error('E2E: refusing to send unencrypted data');
       payload = chunkHeader ? payload.bytes : { type: 'sealed', box: E2E.toB64(payload.bytes) };
     }
-    ws.send(chunkHeader ? new Blob([String(p.slot), chunkHeader, payload]) : p.slot + JSON.stringify(payload));
+    ws.send(chunkHeader ? new Blob([address(p), chunkHeader, payload]) : address(p) + JSON.stringify(payload));
   }
   // A message for a device, sent once the handshake with it is done. With
   // encryption, sealing is asynchronous; the queue keeps messages in order.
@@ -448,7 +450,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
       from = String.fromCharCode(new Uint8Array(data, 0, 1)[0]);
       header = new Uint8Array(data, 1, HDR); body = new Uint8Array(data, 1 + HDR);
     }
-    const p = all().find((q) => q.present && String(q.slot) === from);
+    const p = all().find((q) => q.present && address(q) === from);
     if (!p) return;
     if (msg && msg.type === 'mode') return onMode(p, msg);
     if (!p.ready) return;
@@ -564,10 +566,10 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
           if (kept) { setKey(kept.key, kept.own); if (kept.own) wantE2E = true; }  // e.g. after a reload
           else setKey(wantE2E && !requested ? E2E.newKey() : null, true);  // a new session of our own
         }
-        myId = m.id; mySlot = m.slot; owner = !!m.owner; group = m.group; e2eSession = !!m.e2e;
+        myId = m.id; owner = !!m.owner; group = m.group; e2eSession = !!m.e2e; maxDevices = m.max;
         helloAt = performance.now();
         if (owner) {  // a new session of ours gets the options chosen here; when returning, the server knows them
-          if (requested) wantGroup = group === 'open';
+          if (requested || maxDevices < 3) wantGroup = group === 'open';
           if (wantGroup !== (group === 'open') || e2eSession !== !!keyText) sendOptions();
         }
         joinUrl = m.url;
@@ -793,10 +795,10 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     $('peerName').textContent = inGroup() ? `Group of ${shown.length + 1} devices` : shown.length ? shown[0].name : 'Device';
     $('e2eBox').hidden = !(location.protocol === 'https:' && E2E.available) || (shown.length > 0 && !keyText);
     $('e2eToggle').disabled = shown.length > 0;
-    $('groupBox').hidden = !owner;
+    $('groupBox').hidden = !owner || maxDevices < 3;
     $('groupToggle').checked = group === 'open';
     $('groupHint').textContent = group === 'closed' ? 'Closed: nobody new can join. The devices in the group stay connected.'
-      : 'Up to 10 devices. Everyone can send files to everyone.';
+      : `Up to ${maxDevices} devices. Everyone can send files to everyone.`;
     $('inviteBtn').hidden = group !== 'open' || !shown.length;
     $('inviteBtn').textContent = body.contains('invite') ? 'Hide code' : 'Invite';
     $('transferSub').textContent = inGroup() ? 'Files you pick are offered to the devices you choose. Each one receives them as soon as they accept.'

@@ -9,7 +9,7 @@ How the code fits together, and what to know before changing it. User-facing doc
  (web/index.html)        sessions + relay         (web/index.html)
 ```
 
-- **The server** (`src/`) serves the page and relays WebSocket messages between the devices of a *session*: two, or up to ten in a group. It doesn't understand files. Its own messages are `hello`, `peer`, `options`, `error` and `pong`.
+- **The server** (`src/`) serves the page and relays WebSocket messages between the devices of a *session*: two, or up to `--max-devices` in a group. It doesn't understand files. Its own messages are `hello`, `peer`, `options`, `error` and `pong`.
 - **The page** (`web/index.html`) implements everything else: offers, flow control, resume, the save paths and the UI. All devices run the same code.
 - **The service worker** (`web/sw.js`) streams downloads to disk where there is no save dialog.
 - **`web/e2e.js`** holds all cryptography, for the optional end-to-end encryption. **`web/qr.js`** draws the page's QR code. **`web/check.js`** checksums files so damage is caught.
@@ -58,18 +58,18 @@ There are no threads and no locks.
 
 All socket I/O goes through `io_read()` / `io_write()`, which hide plain versus TLS. `poll()` can't see data OpenSSL has already decrypted, so the loop forces a read when `tls_pending()` is non-zero.
 
-**Addressing.** Every message between devices starts with one character, the *slot* (`0`–`9`) of the receiver. `relay()` replaces it with the sender's slot and passes the rest on **unchanged**. Messages for the server start with `{`, so a device can't fake a server message to another one.
+**Addressing.** Every message between devices starts with one character, the *slot* of the receiver: `'0' + n`, so slots beyond 9 are `:`, `;`, … up to `o` for `MAX_DEVICES` = 64. `relay()` replaces it with the sender's slot and passes the rest on **unchanged**. Messages for the server start with `{`, so a device can't fake a server message to another one.
 
-**Backpressure.** The server stops reading from a session's devices while one of them has more than `OUT_HIGH_WATER` (4 MB) of unsent output. Combined with the page's ack window, memory stays bounded however large the file is. In a group that would let one slow device stall everyone, so there the limit is `OUT_HIGH_WATER_GROUP` (40 MB), which honest pages never reach: they keep at most `GROUP_INFLIGHT` (4 MB) per receiver on the way, and at most 9 devices send to one.
+**Backpressure.** The server stops reading from a session's devices while one of them has more than `OUT_HIGH_WATER` (4 MB) of unsent output. Combined with the page's ack window, memory stays bounded however large the file is. In a group that would let one slow device stall everyone, so there the limit is `OUT_HIGH_WATER_GROUP` (4 MB per device allowed in a group), which honest pages never reach: each sender keeps at most `GROUP_INFLIGHT` (4 MB) per receiver on the way. The buffers only grow that far when a receiver is slow, but a high `--max-devices` does mean more memory in the worst case.
 
-**Sessions.** A session has a 6-character code and ten slots, of which an ordinary session uses two at a time. Joins are handled in `ws_upgrade()`:
+**Sessions.** A session has a 6-character code and `--max-devices` slots, of which an ordinary session uses two at a time. Joins are handled in `ws_upgrade()`:
 - `?s=CODE` joins an existing session; without it, a new session is created.
 - `?c=<client id>` identifies the page. A join whose client id matches an occupied slot **replaces** that connection (closed with 4001), because the device reconnected before the server noticed the old connection died.
 - The client id is as good as a password for the slot, so other devices never see it. They get a hash of it (`public_id()`), which also names the devices in the encryption.
 - A device that left keeps its slot until a newcomer needs it; `session_free_slot()` reuses slots as late as possible.
 - An empty session is kept for `--session-timeout` seconds, so devices can come back.
 
-**Groups.** `session.group` is `PAIR` (two devices), `GROUP_OPEN` (up to `MAX_DEVICES`) or `GROUP_CLOSED` (only devices that were in it may return). Only the session's owner, the device that opened it, can change it, with `options`. Turning the group off with more than two devices connected closes it; with two or fewer it's an ordinary session again.
+**Groups.** `session.group` is `PAIR` (two devices), `GROUP_OPEN` (up to `--max-devices`; 2 turns groups off) or `GROUP_CLOSED` (only devices that were in it may return). Only the session's owner, the device that opened it, can change it, with `options`. Turning the group off with more than two devices connected closes it; with two or fewer it's an ordinary session again.
 
 **Join URL.** `public_origin()` builds the URL in `hello` and in the QR code:
 - `--url`, if given;
@@ -98,10 +98,10 @@ Browsers make you click through a warning for it. They also behave differently w
 
 ## Protocol
 
-The server relays everything between the devices. It only looks at the messages it sends or answers itself. Two devices or ten, the protocol is the same: each pair of devices does its own handshake and transfers.
+The server relays everything between the devices. It only looks at the messages it sends or answers itself. Two devices or many, the protocol is the same: each pair of devices does its own handshake and transfers.
 
 - **From the server:**
-  - `hello {session, url, version, build, id, slot, owner, group, e2e}` (`id` and `slot`: the receiving device's own)
+  - `hello {session, url, version, build, id, slot, owner, group, e2e, max}` (`max`: `--max-devices`; `id` and `slot`: the receiving device's own)
   - `peer {connected, slot, id}`
   - `options {group, e2e}`: the session's options changed (`group`: `pair`, `open` or `closed`)
   - `error {code, message}` (`not_found`, `full`, `closed`, `busy`)

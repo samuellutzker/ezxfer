@@ -10,7 +10,7 @@ Send files between a computer and a phone, or any two devices, right from the br
 
 - **Pair by QR code** or by typing a 6-character session code.
 - **Both directions:** each device can send. Files show up on the other side with Accept / Decline.
-- **Groups:** optionally up to 10 devices in one session, each sending to everyone or to chosen devices.
+- **Groups:** optionally up to 10 devices in one session (or more, see `--max-devices`), each sending to everyone or to chosen devices.
 - **Large files:** data streams straight through and is never stored on the server.
 - **Checked:** every file is checksummed on both sides and read back where possible; damage shows as an error, never as a received file.
 - **Robust on phones:** transfers resume after a dropped connection, and with HTTPS the screen stays on while transferring.
@@ -45,6 +45,9 @@ Options:
   -r, --redirect-page FILE
                      while running, keep an HTML page at FILE that sends
                      visitors here (for the web root of another server)
+  -m, --max-devices N
+                     how many devices a group session may have, 2 to 64
+                     (default 10; 2 turns group sessions off)
   -t, --session-timeout SECONDS
                      how long a session waits for its devices to
                      reconnect after both dropped (default 120)
@@ -125,7 +128,7 @@ The page itself is still served by ezxfer, so this protects against the relay an
 
 ## Group sessions
 
-Tick **Group session** on the device that shows the QR code, and up to 10 devices can join with the same code.
+Tick **Group session** on the device that shows the QR code, and up to 10 devices can join with the same code. The server's `--max-devices` option changes that limit, up to 64, or turns groups off.
 - **Everyone can send**, to everyone or to the devices picked above the file area. Give your device a name so the others recognize it.
 - **Files for everyone stay on offer** while the sender's page is open: whoever joins later gets the offer too, until the sender presses *Stop sharing*.
 - **Untick it** to close the group: nobody new can join, but devices that were in it can still come back.
@@ -134,7 +137,7 @@ Each receiver gets its own transfer, so nobody waits for a slower device. It als
 
 ## Good to know
 
-- Anyone with the session code can join while there's room: two devices, or 10 in a group session.
+- Anyone with the session code can join while there's room: two devices, or 10 (`--max-devices`) in a group session.
 - Without HTTPS, a received file is held in memory until it's complete. That's fine for photos and videos, but files of several GB may exceed what a phone or tablet allows; the page warns before you accept one. With HTTPS, current browsers save it to disk as it arrives.
 - Reloading the page cancels its running transfers.
 

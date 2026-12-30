@@ -37,12 +37,12 @@
 #define MAX_SESSIONS 256
 #define HTTP_MAX_HEAD 16384
 #define WS_MAX_MSG ((size_t)4 << 20)       /* largest relayed message */
-#define MAX_DEVICES 10                     /* per group session (slots are one digit) */
+#define FIRST_SLOT '0' /* slot n is addressed as the character '0' + n, see relay() */
 /* Stop reading from a session's devices while one has more than this unsent.
  * In a group that would make a slow device hold up all others, so the limit is
  * only a safety net there: the pages keep at most 4 MB per sender in flight. */
 #define OUT_HIGH_WATER ((size_t)4 << 20)
-#define OUT_HIGH_WATER_GROUP ((size_t)40 << 20)
+#define OUT_HIGH_WATER_GROUP ((size_t)g_cfg->max_devices * ((size_t)4 << 20))
 #define READ_CHUNK 65536
 #define HTTP_TIMEOUT 15
 #define WS_PING_INTERVAL 20
@@ -93,7 +93,7 @@ typedef struct session {
         conn *c;     /* NULL while the device is away */
         char id[25]; /* kept, so a device that returns gets its slot back */
         time_t left;
-    } dev[MAX_DEVICES];
+    } dev[MAX_DEVICES]; /* the first cfg->max_devices are used */
     int last_slot;      /* most recently assigned */
     time_t empty_since; /* all devices gone: kept for cfg->session_timeout seconds */
 } session;
@@ -271,7 +271,7 @@ static void session_destroy(session *s);
 static int session_count(const session *s) /* connected devices */
 {
     int n = 0;
-    for (int i = 0; i < MAX_DEVICES; i++)
+    for (int i = 0; i < g_cfg->max_devices; i++)
         n += s->dev[i].c != NULL;
     return n;
 }
@@ -280,7 +280,7 @@ static int session_empty(const session *s) { return session_count(s) == 0; }
 
 static int session_slot_of(const session *s, const char *id)
 {
-    for (int i = 0; i < MAX_DEVICES; i++)
+    for (int i = 0; i < g_cfg->max_devices; i++)
         if (strcmp(s->dev[i].id, id) == 0)
             return i;
     return -1;
@@ -292,8 +292,8 @@ static int session_slot_of(const session *s, const char *id)
 static int session_free_slot(const session *s)
 {
     int best = -1;
-    for (int k = 1; k <= MAX_DEVICES; k++) {
-        int i = (s->last_slot + k) % MAX_DEVICES;
+    for (int k = 1; k <= g_cfg->max_devices; k++) {
+        int i = (s->last_slot + k) % g_cfg->max_devices;
         if (s->dev[i].c)
             continue;
         if (!s->dev[i].id[0])
@@ -330,7 +330,7 @@ static session *session_create(void)
             s->code[i] = CODE_ALPHABET[r[i] % (sizeof CODE_ALPHABET - 1)];
         s->code[CODE_LEN] = '\0';
     } while (session_find(s->code));
-    s->last_slot = MAX_DEVICES - 1;
+    s->last_slot = g_cfg->max_devices - 1;
     g_sessions[slot] = s;
     return s;
 }
@@ -406,7 +406,7 @@ static void http_error(conn *c, int status, const char *reason)
 /* Sends a server message to every device in the session except `except`. */
 static void session_tell(const session *s, const conn *except, const char *msg)
 {
-    for (int i = 0; i < MAX_DEVICES; i++)
+    for (int i = 0; i < g_cfg->max_devices; i++)
         if (s->dev[i].c && s->dev[i].c != except)
             ws_send_text(s->dev[i].c, msg);
 }
@@ -624,7 +624,7 @@ static void ws_upgrade(conn *c, const http_request *req)
             ws_refuse(c, "closed", "This session is closed to new devices", 4009);
             return;
         }
-        if (session_count(s) >= (s->group == PAIR ? 2 : MAX_DEVICES)) {
+        if (session_count(s) >= (s->group == PAIR ? 2 : g_cfg->max_devices)) {
             ws_refuse(c, "full", s->group == PAIR ? "This session already has two devices"
                                                   : "This session is full", 4009);
             return;
@@ -651,13 +651,14 @@ static void ws_upgrade(conn *c, const http_request *req)
     public_origin(req->host, origin, sizeof origin);
     snprintf(msg, sizeof msg,
              "{\"type\":\"hello\",\"session\":\"%s\",\"url\":\"%s/?s=%s\",\"version\":\"%s\","
-             "\"build\":\"%s\",\"slot\":%d,\"id\":\"%s\",\"owner\":%s,\"group\":\"%s\",\"e2e\":%s}",
+             "\"build\":\"%s\",\"slot\":%d,\"id\":\"%s\",\"owner\":%s,\"group\":\"%s\",\"e2e\":%s,"
+             "\"max\":%d}",
              s->code, origin, s->code, EZX_VERSION, g_build, slot, c->id,
              strcmp(c->id, s->owner) == 0 ? "true" : "false", GROUP_NAMES[s->group],
-             s->e2e ? "true" : "false");
+             s->e2e ? "true" : "false", g_cfg->max_devices);
     ws_send_text(c, msg);
 
-    for (int i = 0; i < MAX_DEVICES; i++) {
+    for (int i = 0; i < g_cfg->max_devices; i++) {
         conn *other = s->dev[i].c;
         if (!other || other == c)
             continue;
@@ -728,12 +729,12 @@ static void handle_http(conn *c)
  * is replaced by the sender's slot; the rest is passed on unchanged. */
 static void relay(conn *c, int opcode, uint8_t *data, size_t len)
 {
-    if (!c->sess || len < 1 || data[0] < '0' || data[0] >= '0' + MAX_DEVICES)
+    if (!c->sess || len < 1 || data[0] < FIRST_SLOT || data[0] >= FIRST_SLOT + g_cfg->max_devices)
         return;
-    conn *to = c->sess->dev[data[0] - '0'].c;
+    conn *to = c->sess->dev[data[0] - FIRST_SLOT].c;
     if (!to || to == c)
         return;
-    data[0] = (uint8_t)('0' + c->slot);
+    data[0] = (uint8_t)(FIRST_SLOT + c->slot);
     ws_send(to, opcode, data, len);
 }
 
@@ -743,7 +744,7 @@ static void set_options(conn *c, const uint8_t *msg, size_t len)
     session *s = c->sess;
     if (!s || strcmp(c->id, s->owner) != 0)
         return;
-    if (memmem(msg, len, "\"group\":true", 12))
+    if (memmem(msg, len, "\"group\":true", 12) && g_cfg->max_devices > 2)
         s->group = GROUP_OPEN;
     else if (s->group == GROUP_OPEN) /* whoever is in the group stays in it */
         s->group = session_count(s) > 2 ? GROUP_CLOSED : PAIR;
@@ -759,7 +760,7 @@ static int peers_saturated(const conn *c)
 {
     const session *s = c->sess;
     size_t limit = s && s->group != PAIR ? OUT_HIGH_WATER_GROUP : OUT_HIGH_WATER;
-    for (int i = 0; s && i < MAX_DEVICES; i++)
+    for (int i = 0; s && i < g_cfg->max_devices; i++)
         if (s->dev[i].c && s->dev[i].c != c && out_pending(s->dev[i].c) > limit)
             return 1;
     return 0;

@@ -167,7 +167,7 @@ class WS:
         self.send_server(json.dumps({"type": "options", "group": group, "e2e": e2e}, separators=(",", ":")))
 
     def _addressed(self, b):
-        return str(self.to or 0).encode() + b
+        return (chr(48 + (self.to or 0)) if not isinstance(self.to, str) else self.to).encode() + b
 
     def send_text(self, s):
         self.send_raw(self.frame(0x1, self._addressed(s.encode())))
@@ -208,7 +208,7 @@ class WS:
             if op == 0x8 or payload[:1] == b"{":
                 return op, payload
             if op in (0x1, 0x2):
-                self.sender = int(payload[:1])
+                self.sender = payload[0] - 48
                 return op, payload[1:]
             if op == 0x9:
                 self.send_raw(self.frame(0xA, payload))
@@ -849,6 +849,9 @@ def test_options():
     assert r.returncode == 0 and b"Usage" in r.stderr
     r = subprocess.run([BIN, "--session-timeout", "-1"], capture_output=True)
     assert r.returncode == 2
+    for n in ("1", "65", "x"):
+        r = subprocess.run([BIN, "--max-devices", n], capture_output=True)
+        assert r.returncode == 2 and b"invalid number of devices" in r.stderr
     r = subprocess.run([BIN, "--key", KEY], capture_output=True)
     assert r.returncode == 2 and b"--key requires --cert" in r.stderr
     r = subprocess.run([BIN, "--cert", "/nonexistent.pem", "-q"], capture_output=True)
@@ -868,9 +871,45 @@ def test_options():
     PASSED.append("startup_banner")
     print("  ok  startup_banner")
 
+    test_max_devices()
     test_redirect_page()
     if TLS:
         test_tls_options()
+
+
+def test_max_devices():
+    # the most there can be: every slot reachable, one more is refused
+    srv = Server("--max-devices", "64")
+    try:
+        devs = group(srv.port, 64)
+        assert devs[0].hello["max"] == 64 and {d.hello["slot"] for d in devs} == set(range(64))
+        assert join(srv.port, devs[0].code).hello["code"] == "full"
+        for a, b in ((devs[0], devs[63]), (devs[63], devs[0]), (devs[40], devs[11])):
+            a.to = b.hello["slot"]
+            a.send_text("hi")
+            assert b.recv() == (1, b"hi") and b.sender == a.hello["slot"]
+        for d in devs:
+            d.sock.close()
+    finally:
+        srv.stop()
+    srv = Server("-m", "3")
+    try:
+        devs = group(srv.port, 3)
+        assert join(srv.port, devs[0].code).hello["code"] == "full"
+    finally:
+        srv.stop()
+    # 2: no groups, whatever the page asks for
+    srv = Server("--max-devices", "2")
+    try:
+        a = join(srv.port, client_id="a")
+        a.options(group=True)
+        assert a.hello["max"] == 2 and a.recv_json()["group"] == "pair"
+        b = join(srv.port, a.code)
+        assert join(srv.port, a.code).hello["code"] == "full" and b.hello["group"] == "pair"
+    finally:
+        srv.stop()
+    PASSED.append("option_max_devices")
+    print("  ok  option_max_devices")
 
 
 def test_redirect_page():
