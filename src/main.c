@@ -1,3 +1,4 @@
+#include "room.h"
 #include "server.h"
 #include "tls.h"
 

@@ -1,5 +1,6 @@
-/* Unit tests for the protocol and crypto modules. */
+/* Unit tests for the protocol, crypto and session rule modules. */
 #include "proto.h"
+#include "room.h"
 #include "sha1.h"
 
 #include <stdio.h>
@@ -254,6 +255,169 @@ static void test_query(void)
     CHECK(query_param("a=0123456789", "a", out, 5) == -1); /* does not fit */
 }
 
+/* ---------------- who may join a session (room.c); T is the time ---------------- */
+
+#define TIMEOUT 120
+#define T 1000000
+
+static char g_conn; /* any non-NULL connection */
+
+static int join(room *r, const char *id, time_t now) { return room_join(r, id, &g_conn, now); }
+
+/* A group of n devices "a", "b", ... in slots 0, 1, ... */
+static room group_of(int n, int max, int open)
+{
+    room r;
+    room_init(&r, max, TIMEOUT);
+    for (int i = 0; i < n; i++) {
+        char id[2] = {(char)('a' + i), 0};
+        CHECK(join(&r, id, T) == i);
+        if (i == 0)
+            room_set_group(&r, 1, T);
+    }
+    if (!open)
+        room_set_group(&r, 0, T);
+    return r;
+}
+
+static void test_room_pair(void)
+{
+    room r;
+    room_init(&r, 10, TIMEOUT);
+    CHECK(r.group == PAIR && room_count(&r) == 0 && room_members(&r, T) == 0);
+    CHECK(join(&r, "a", T) == 0 && join(&r, "b", T) == 1);
+    CHECK(join(&r, "c", T) == ROOM_FULL);
+    CHECK(room_slot_of(&r, "b") == 1 && room_slot_of(&r, "c") == -1);
+    /* a returning device gets its slot back */
+    room_leave(&r, 0, CONNECTION_LOST, T);
+    CHECK(room_count(&r) == 1 && join(&r, "a", T + 1) == 0);
+    /* with two devices, a free place is anyone's; whoever had it is then out */
+    room_leave(&r, 1, CONNECTION_LOST, T);
+    CHECK(join(&r, "c", T) == 2);
+    CHECK(join(&r, "b", T) == ROOM_FULL && r.group == PAIR);
+}
+
+static void test_room_expected(void)
+{
+    /* how long a device counts as a member after it went away */
+    struct { int how, seconds; } v[] = {
+        {LEFT, 0}, {PAGE_CLOSED, RELOAD_TIME}, {CONNECTION_LOST, TIMEOUT}};
+    for (size_t i = 0; i < sizeof v / sizeof *v; i++) {
+        room r = group_of(3, 10, 0);
+        CHECK(r.group == GROUP_CLOSED);
+        room_leave(&r, 2, v[i].how, T);
+        if (v[i].seconds) {
+            CHECK(room_members(&r, T + v[i].seconds - 1) == 3);
+            CHECK(!room_shrink(&r, T + v[i].seconds - 1) && r.group == GROUP_CLOSED);
+        }
+        CHECK(room_members(&r, T + v[i].seconds) == 2);
+        CHECK(room_shrink(&r, T + v[i].seconds) && r.group == PAIR);
+        CHECK(!room_shrink(&r, T + v[i].seconds)); /* reported once */
+    }
+    /* a closed page never gets longer than a lost connection */
+    room r;
+    room_init(&r, 10, 5);
+    join(&r, "a", T);
+    room_leave(&r, 0, PAGE_CLOSED, T);
+    CHECK(room_members(&r, T + 4) == 1 && room_members(&r, T + 5) == 0);
+}
+
+static void test_room_group(void)
+{
+    /* full at the limit; an open group never shrinks */
+    room r = group_of(3, 3, 1);
+    CHECK(join(&r, "x", T) == ROOM_FULL && r.group == GROUP_OPEN);
+    /* the place of a device that lost its connection is kept, until it's overdue */
+    room_leave(&r, 2, CONNECTION_LOST, T);
+    CHECK(join(&r, "x", T + TIMEOUT - 1) == ROOM_FULL);
+    CHECK(join(&r, "c", T + TIMEOUT - 1) == 2);
+    room_leave(&r, 2, CONNECTION_LOST, T);
+    CHECK(join(&r, "x", T + TIMEOUT) == 2);
+    CHECK(join(&r, "c", T + TIMEOUT) == ROOM_FULL);
+    room_leave(&r, 1, LEFT, T);
+    room_leave(&r, 2, LEFT, T);
+    CHECK(!room_shrink(&r, T + 9999) && r.group == GROUP_OPEN);
+
+    /* closed: members only */
+    r = group_of(4, 10, 0);
+    CHECK(join(&r, "x", T) == ROOM_IS_CLOSED);
+    room_leave(&r, 3, LEFT, T);
+    CHECK(join(&r, "x", T) == ROOM_IS_CLOSED && join(&r, "d", T + 9999) == 3);
+    /* reopened, and closed again while one is briefly away: still a group */
+    room_set_group(&r, 1, T);
+    CHECK(join(&r, "x", T) == 4);
+    room_leave(&r, 4, LEFT, T);
+    room_leave(&r, 3, LEFT, T);
+    room_leave(&r, 2, CONNECTION_LOST, T);
+    room_set_group(&r, 0, T);
+    CHECK(r.group == GROUP_CLOSED);
+
+    /* closed with two devices: a pair at once */
+    r = group_of(2, 10, 0);
+    CHECK(r.group == PAIR && join(&r, "x", T) == ROOM_FULL);
+    /* closing what isn't open changes nothing; no groups with a limit of 2 */
+    room_set_group(&r, 0, T);
+    CHECK(r.group == PAIR);
+    r = group_of(2, 2, 1);
+    CHECK(r.group == PAIR && join(&r, "x", T) == ROOM_FULL);
+}
+
+static void test_room_members_return(void)
+{
+    /* after the group shrank to two, its members still get in, strangers don't */
+    room r = group_of(4, 10, 0);
+    room_leave(&r, 2, LEFT, T);
+    room_leave(&r, 3, LEFT, T);
+    CHECK(room_shrink(&r, T) && r.group == PAIR);
+    CHECK(join(&r, "x", T) == ROOM_FULL && r.group == PAIR);
+    CHECK(join(&r, "c", T + 9999) == 2 && r.group == GROUP_CLOSED);
+    CHECK(join(&r, "d", T + 9999) == 3 && join(&r, "x", T + 9999) == ROOM_IS_CLOSED);
+    /* one that only replaces its own connection doesn't make it a group */
+    r = group_of(3, 10, 0);
+    room_leave(&r, 2, LEFT, T);
+    CHECK(room_shrink(&r, T));
+    room_leave(&r, 1, CONNECTION_LOST, T);
+    CHECK(join(&r, "b", T) == 1 && r.group == PAIR);
+    /* devices that were here before it became a group are members too */
+    room_init(&r, 10, TIMEOUT);
+    join(&r, "a", T);
+    join(&r, "b", T);
+    room_set_group(&r, 1, T);
+    join(&r, "c", T);
+    room_leave(&r, 1, LEFT, T);
+    room_set_group(&r, 0, T);
+    CHECK(r.group == PAIR && join(&r, "b", T) == 1 && r.group == GROUP_CLOSED);
+}
+
+static void test_room_slots(void)
+{
+    /* never-used slots first, then the one least likely to be missed */
+    room r = group_of(3, 4, 1);
+    room_leave(&r, 1, LEFT, T);
+    CHECK(join(&r, "d", T) == 3);
+    room_leave(&r, 3, LEFT, T - 5);
+    CHECK(join(&r, "e", T) == 3 && room_slot_of(&r, "d") == -1);
+    CHECK(join(&r, "f", T) == 1);
+    /* a new device in a member's slot isn't a member of a group it never saw */
+    r = group_of(3, 3, 0);
+    room_leave(&r, 1, LEFT, T);
+    room_leave(&r, 2, LEFT, T);
+    CHECK(room_shrink(&r, T));
+    int x = join(&r, "x", T);
+    CHECK(x > 0 && !r.dev[x].member);
+    room_leave(&r, x, LEFT, T);
+    CHECK(join(&r, "y", T) > 0 && join(&r, "x", T) == ROOM_FULL);
+    /* the largest group */
+    room_init(&r, MAX_DEVICES, TIMEOUT);
+    for (int i = 0; i < MAX_DEVICES; i++) {
+        char id[8];
+        snprintf(id, sizeof id, "%d", i);
+        CHECK(join(&r, id, T) == i);
+        room_set_group(&r, 1, T);
+    }
+    CHECK(join(&r, "x", T) == ROOM_FULL && room_count(&r) == MAX_DEVICES);
+}
+
 int main(void)
 {
     test_sha1();
@@ -262,6 +426,11 @@ int main(void)
     test_ws_frames();
     test_http();
     test_query();
+    test_room_pair();
+    test_room_expected();
+    test_room_group();
+    test_room_members_return();
+    test_room_slots();
     printf("unit tests: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

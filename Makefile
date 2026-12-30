@@ -3,7 +3,7 @@ CFLAGS  ?= -O2
 CFLAGS  += -std=c11 -Wall -Wextra -Wpedantic -Wno-overlength-strings
 BUILD   := build
 
-SRCS    := src/main.c src/server.c src/redirect.c src/tls.c src/proto.c src/sha1.c
+SRCS    := src/main.c src/server.c src/room.c src/redirect.c src/tls.c src/proto.c src/sha1.c
 
 # TLS (HTTPS) support via OpenSSL: auto-detected with pkg-config.
 # Force with `make TLS=1`, or build the dependency-free binary with `make TLS=0`.
@@ -12,7 +12,7 @@ ifeq ($(TLS),1)
   TLS_CFLAGS := -DEZX_TLS $(shell pkg-config --cflags openssl 2>/dev/null)
   TLS_LIBS   := $(shell pkg-config --libs openssl 2>/dev/null || echo -lssl -lcrypto)
 endif
-LIBSRCS := src/proto.c src/sha1.c
+LIBSRCS := src/proto.c src/room.c src/sha1.c
 
 .PHONY: all clean test test-unit test-js test-qr test-integration test-integration-tls test-e2e test-e2e-tls
 

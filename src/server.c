@@ -2,6 +2,7 @@
 #include "server.h"
 #include "proto.h"
 #include "redirect.h"
+#include "room.h"
 #include "sha1.h"
 #include "tls.h"
 #include "index_html.h"
@@ -50,7 +51,6 @@
 #define CODE_LEN 6
 #define CLOSE_GOING_AWAY 1001 /* sent by browsers when a tab is closed or reloaded */
 #define CLOSE_LEFT 4000       /* sent by the page: the user pressed Disconnect */
-#define RELOAD_TIME 15        /* seconds a closed page has to come back, if it was a reload */
 #define APP_PING "{\"type\":\"ping\"}"
 #define APP_OPTIONS "{\"type\":\"options\","
 
@@ -81,26 +81,17 @@ typedef struct conn {
     time_t last_rx, last_ping, created;
     char addr[64];
     int slot;     /* our place in the session */
-    char id[25];  /* what the other devices know us by, see public_id() */
+    char id[DEVICE_ID_LEN + 1]; /* what the other devices know us by, see public_id() */
 } conn;
 
-/* Who may join. A closed group only takes back devices that were in it. */
-enum { PAIR, GROUP_OPEN, GROUP_CLOSED };
-static const char *const GROUP_NAMES[] = {"pair", "open", "closed"};
+static const char *const GROUP_NAMES[] = {"pair", "open", "closed"}; /* by room.group */
 
 typedef struct session {
     char code[CODE_LEN + 1];
-    int group;      /* PAIR, ... */
-    int e2e;        /* the devices need a key (only a hint: they check it themselves) */
-    char owner[25]; /* id of the device that opened the session and sets the above */
-    struct {
-        conn *c;     /* NULL while the device is away */
-        char id[25]; /* kept, so a device that returns gets its slot back */
-        int member;      /* was here while this was a group: may always return */
-        time_t expected; /* once gone: until then it may well come back */
-    } dev[MAX_DEVICES]; /* the first cfg->max_devices are used */
-    int last_slot;      /* most recently assigned */
-    time_t empty_since; /* all devices gone: kept for cfg->session_timeout seconds */
+    room room;                     /* the devices and who may join; dev[].conn is a conn */
+    int e2e;                       /* the devices need a key (only a hint: they check it themselves) */
+    char owner[DEVICE_ID_LEN + 1]; /* the device that opened the session and sets its options */
+    time_t empty_since;            /* all devices gone: kept for cfg->session_timeout seconds */
 } session;
 
 static const server_config *g_cfg;
@@ -273,41 +264,7 @@ static session *session_find(const char *code)
 
 static void session_destroy(session *s);
 
-static int session_count(const session *s) /* connected devices */
-{
-    int n = 0;
-    for (int i = 0; i < g_cfg->max_devices; i++)
-        n += s->dev[i].c != NULL;
-    return n;
-}
-
-static int session_empty(const session *s) { return session_count(s) == 0; }
-
-static int session_slot_of(const session *s, const char *id)
-{
-    for (int i = 0; i < g_cfg->max_devices; i++)
-        if (strcmp(s->dev[i].id, id) == 0)
-            return i;
-    return -1;
-}
-
-/* A slot for a new device: a never-used one, else that of the device
- * least likely to return. Goes round, so messages still under way to a device that just left
- * don't reach its successor. -1 if everyone is here. */
-static int session_free_slot(const session *s)
-{
-    int best = -1;
-    for (int k = 1; k <= g_cfg->max_devices; k++) {
-        int i = (s->last_slot + k) % g_cfg->max_devices;
-        if (s->dev[i].c)
-            continue;
-        if (!s->dev[i].id[0])
-            return i;
-        if (best < 0 || s->dev[i].expected < s->dev[best].expected)
-            best = i;
-    }
-    return best;
-}
+static int session_empty(const session *s) { return room_count(&s->room) == 0; }
 
 static session *session_create(void)
 {
@@ -335,7 +292,7 @@ static session *session_create(void)
             s->code[i] = CODE_ALPHABET[r[i] % (sizeof CODE_ALPHABET - 1)];
         s->code[CODE_LEN] = '\0';
     } while (session_find(s->code));
-    s->last_slot = g_cfg->max_devices - 1;
+    room_init(&s->room, g_cfg->max_devices, g_cfg->session_timeout);
     g_sessions[slot] = s;
     return s;
 }
@@ -412,8 +369,8 @@ static void http_error(conn *c, int status, const char *reason)
 static void session_tell(const session *s, const conn *except, const char *msg)
 {
     for (int i = 0; i < g_cfg->max_devices; i++)
-        if (s->dev[i].c && s->dev[i].c != except)
-            ws_send_text(s->dev[i].c, msg);
+        if (s->room.dev[i].conn && s->room.dev[i].conn != except)
+            ws_send_text(s->room.dev[i].conn, msg);
 }
 
 /* Tells about a device coming (to `to`) or going (to everyone, `to` NULL). */
@@ -428,30 +385,12 @@ static void send_peer(const session *s, conn *to, const conn *who, int connected
         session_tell(s, who, msg);
 }
 
-/* Devices that are here, or gone so recently that they may well come back. */
-static int session_members(const session *s)
-{
-    int n = 0;
-    for (int i = 0; i < g_cfg->max_devices; i++)
-        n += s->dev[i].c || (s->dev[i].id[0] && time(NULL) < s->dev[i].expected);
-    return n;
-}
-
-static void session_tell_options(const session *s)
+static void session_tell_options(const session *s, const conn *except)
 {
     char msg[96];
     snprintf(msg, sizeof msg, "{\"type\":\"options\",\"group\":\"%s\",\"e2e\":%s}",
-             GROUP_NAMES[s->group], s->e2e ? "true" : "false");
-    session_tell(s, NULL, msg);
-}
-
-/* A closed group with at most two devices left is an ordinary session again. */
-static void session_shrink(session *s)
-{
-    if (s->group != GROUP_CLOSED || session_members(s) > 2)
-        return;
-    s->group = PAIR;
-    session_tell_options(s);
+             GROUP_NAMES[s->room.group], s->e2e ? "true" : "false");
+    session_tell(s, except, msg);
 }
 
 /* Removes c from its session and tells the other devices. An empty session is
@@ -461,20 +400,17 @@ static void session_detach(conn *c)
     session *s = c->sess;
     if (!s)
         return;
-    s->dev[c->slot].c = NULL;
     time_t now = time(NULL);
-    int wait = g_cfg->session_timeout; /* lost its connection */
-    if (c->close_code == CLOSE_LEFT)
-        wait = 0;
-    else if (c->close_code == CLOSE_GOING_AWAY && wait > RELOAD_TIME)
-        wait = RELOAD_TIME;
-    s->dev[c->slot].expected = now + wait;
+    room_leave(&s->room, c->slot,
+               c->close_code == CLOSE_LEFT ? LEFT
+               : c->close_code == CLOSE_GOING_AWAY ? PAGE_CLOSED : CONNECTION_LOST, now);
     c->sess = NULL;
     send_peer(s, NULL, c, 0);
-    session_shrink(s);
+    if (room_shrink(&s->room, now))
+        session_tell_options(s, NULL);
     logf_("session %s: %s left", s->code, c->addr);
     if (session_empty(s)) {
-        s->empty_since = time(NULL);
+        s->empty_since = now;
         logf_("session %s: empty, kept for %ds", s->code, g_cfg->session_timeout);
     }
 }
@@ -577,7 +513,7 @@ static int valid_client_id(const char *s)
 
 /* The id other devices know a device by, derived from its client id. The client
  * id itself stays secret: whoever has it can take over the device's slot. */
-static void public_id(const char *code, const char *client_id, char out[25])
+static void public_id(const char *code, const char *client_id, char out[DEVICE_ID_LEN + 1])
 {
     uint8_t in[80], digest[20];
     int n = 0;
@@ -588,7 +524,7 @@ static void public_id(const char *code, const char *client_id, char out[25])
         random_bytes(in, 20);
     }
     sha1(in, (size_t)n, digest);
-    for (int i = 0; i < 12; i++)
+    for (int i = 0; i < DEVICE_ID_LEN / 2; i++)
         snprintf(out + 2 * i, 3, "%02x", digest[i]);
 }
 
@@ -651,48 +587,37 @@ static void ws_upgrade(conn *c, const http_request *req)
         /* The same device reconnecting replaces its old connection, which may
          * not have noticed yet that the network went away. */
         public_id(s->code, cid, c->id);
-        slot = session_slot_of(s, c->id);
-        conn *old = slot >= 0 ? s->dev[slot].c : NULL;
+        slot = room_slot_of(&s->room, c->id);
+        conn *old = slot >= 0 ? s->room.dev[slot].conn : NULL;
         if (old) {
             logf_("session %s: %s reconnected, replacing its old connection", s->code, c->addr);
             session_detach(old);
             ws_close(old, 4001, "replaced");
         }
-        if (s->group == GROUP_CLOSED && slot < 0) {
+        int group = s->room.group;
+        slot = room_join(&s->room, c->id, c, time(NULL));
+        if (slot == ROOM_IS_CLOSED) {
             ws_refuse(c, "closed", "This session is closed to new devices", 4009);
             return;
         }
-        if (s->group == PAIR && session_count(s) >= 2 && slot >= 0 && s->dev[slot].member) {
-            /* the group shrank to two while this device was away: it's a group again */
-            s->group = GROUP_CLOSED;
-            session_tell_options(s);
-        }
-        /* a newcomer doesn't get the place of a device that lost its connection */
-        int taken = s->group == PAIR || slot >= 0 ? session_count(s) : session_members(s);
-        if (taken >= (s->group == PAIR ? 2 : g_cfg->max_devices)) {
-            ws_refuse(c, "full", s->group == PAIR ? "This session already has two devices"
-                                                  : "This session is full", 4009);
+        if (slot == ROOM_FULL) {
+            ws_refuse(c, "full", group == PAIR ? "This session already has two devices"
+                                               : "This session is full", 4009);
             return;
         }
-        if (slot < 0)
-            slot = s->last_slot = session_free_slot(s);
+        if (s->room.group != group) /* before the others hear of the new device */
+            session_tell_options(s, c);
     } else {
         s = session_create();
         if (!s) {
             ws_refuse(c, "busy", "Server is busy, try again later", 1013);
             return;
         }
-        slot = s->last_slot = 0;
         public_id(s->code, cid, c->id);
+        slot = room_join(&s->room, c->id, c, time(NULL));
         memcpy(s->owner, c->id, sizeof s->owner);
         logf_("session %s created by %s", s->code, c->addr);
     }
-    s->dev[slot].c = c;
-    if (strcmp(s->dev[slot].id, c->id) != 0)
-        s->dev[slot].member = 0;
-    memcpy(s->dev[slot].id, c->id, sizeof c->id);
-    if (s->group != PAIR)
-        s->dev[slot].member = 1;
     c->slot = slot;
     c->sess = s;
 
@@ -703,18 +628,18 @@ static void ws_upgrade(conn *c, const http_request *req)
              "\"build\":\"%s\",\"slot\":%d,\"id\":\"%s\",\"owner\":%s,\"group\":\"%s\",\"e2e\":%s,"
              "\"max\":%d}",
              s->code, origin, s->code, EZX_VERSION, g_build, slot, c->id,
-             strcmp(c->id, s->owner) == 0 ? "true" : "false", GROUP_NAMES[s->group],
+             strcmp(c->id, s->owner) == 0 ? "true" : "false", GROUP_NAMES[s->room.group],
              s->e2e ? "true" : "false", g_cfg->max_devices);
     ws_send_text(c, msg);
 
     for (int i = 0; i < g_cfg->max_devices; i++) {
-        conn *other = s->dev[i].c;
+        conn *other = s->room.dev[i].conn;
         if (!other || other == c)
             continue;
         send_peer(s, c, other, 1);
         send_peer(s, other, c, 1);
     }
-    logf_("session %s: %s joined (%d connected)", s->code, c->addr, session_count(s));
+    logf_("session %s: %s joined (%d connected)", s->code, c->addr, room_count(&s->room));
 }
 
 static void handle_http(conn *c)
@@ -780,7 +705,7 @@ static void relay(conn *c, int opcode, uint8_t *data, size_t len)
 {
     if (!c->sess || len < 1 || data[0] < FIRST_SLOT || data[0] >= FIRST_SLOT + g_cfg->max_devices)
         return;
-    conn *to = c->sess->dev[data[0] - FIRST_SLOT].c;
+    conn *to = c->sess->room.dev[data[0] - FIRST_SLOT].conn;
     if (!to || to == c)
         return;
     data[0] = (uint8_t)(FIRST_SLOT + c->slot);
@@ -793,23 +718,18 @@ static void set_options(conn *c, const uint8_t *msg, size_t len)
     session *s = c->sess;
     if (!s || strcmp(c->id, s->owner) != 0)
         return;
-    if (memmem(msg, len, "\"group\":true", 12) && g_cfg->max_devices > 2) {
-        s->group = GROUP_OPEN;
-        for (int i = 0; i < g_cfg->max_devices; i++)
-            s->dev[i].member |= s->dev[i].c != NULL;
-    } else if (s->group == GROUP_OPEN) /* whoever is in the group stays in it */
-        s->group = session_members(s) > 2 ? GROUP_CLOSED : PAIR;
+    room_set_group(&s->room, memmem(msg, len, "\"group\":true", 12) != NULL, time(NULL));
     s->e2e = memmem(msg, len, "\"e2e\":true", 10) != NULL;
-    session_tell_options(s);
+    session_tell_options(s, NULL);
 }
 
 /* Some device in c's session is too far behind to take more data. */
 static int peers_saturated(const conn *c)
 {
     const session *s = c->sess;
-    size_t limit = s && s->group != PAIR ? OUT_HIGH_WATER_GROUP : OUT_HIGH_WATER;
+    size_t limit = s && s->room.group != PAIR ? OUT_HIGH_WATER_GROUP : OUT_HIGH_WATER;
     for (int i = 0; s && i < g_cfg->max_devices; i++)
-        if (s->dev[i].c && s->dev[i].c != c && out_pending(s->dev[i].c) > limit)
+        if (s->room.dev[i].conn && s->room.dev[i].conn != c && out_pending(s->room.dev[i].conn) > limit)
             return 1;
     return 0;
 }
@@ -1035,8 +955,8 @@ static void housekeeping(void)
         session *s = g_sessions[i];
         if (s && session_empty(s) && now - s->empty_since >= g_cfg->session_timeout)
             session_destroy(s);
-        else if (s)
-            session_shrink(s);
+        else if (s && room_shrink(&s->room, now))
+            session_tell_options(s, NULL);
     }
     for (int i = 0; i < MAX_CONNS; i++) {
         conn *c = g_conns[i];

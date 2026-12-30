@@ -1,9 +1,6 @@
 #ifndef EZX_SERVER_H
 #define EZX_SERVER_H
 
-/* Slots are addressed by one character from '0' on; '{' marks server messages. */
-#define MAX_DEVICES 64
-
 typedef struct {
     const char *bind_addr; /* e.g. "0.0.0.0" */
     int port;
