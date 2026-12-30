@@ -177,6 +177,18 @@ try {
   await connectedTo(P, 1);
   await P.setInputFiles('#fileInput', file('for-the-group.txt', Buffer.from('x')));
   await row(Q, 'inList', 'for-the-group.txt').waitFor();
+  // the name given in a group stays there: with two devices there is no field to change it
+  const shownName = (page, name) => page.waitForFunction((n) => window.ezxfer.peers()[0].name === n, name);
+  await rename(P, 'Paula');
+  await shownName(Q, 'Paula');
+  await P.uncheck('#groupToggle');
+  await Q.waitForFunction(() => window.ezxfer.group === 'pair' && document.getElementById('peerName').textContent === 'Linux computer');
+  await P.check('#groupToggle');
+  await shownName(Q, 'Paula');
+  await rename(P, '');  // emptied: back to the device type
+  await Q.waitForFunction(() => /^Linux computer/.test(window.ezxfer.peers()[0].name));
+  assert((await P.inputValue('#myName')) === 'Linux computer', 'the field shows it');
+  await rename(P, 'Paula');
   await P.uncheck('#groupToggle');
   await Q.waitForFunction(() => window.ezxfer.group === 'pair');
   const code = await joinAddress(P);
@@ -184,10 +196,11 @@ try {
   await P.waitForFunction(() => !window.ezxfer.connected);
   const R = await device('R', code);
   await connectedTo(R, 1); await connectedTo(P, 1);
+  await R.waitForFunction(() => document.getElementById('peerName').textContent === 'Linux computer');
   await new Promise((r) => setTimeout(r, 300));
   assert(!(await offered(R, 'for-the-group.txt')), 'what was offered to the group is not offered to someone else later');
   for (const p of [P, R]) await p.context().close();
-  ok('with two devices, turning the group off gives an ordinary session again');
+  ok('with two devices, turning the group off gives an ordinary session again, without the names');
 
   // ---------- encrypted group ----------
   if (TLS) {

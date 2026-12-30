@@ -129,7 +129,7 @@ The page itself is still served by ezxfer, so this protects against the relay an
 ## Group sessions
 
 Tick **Group session** on the device that shows the QR code, and up to 10 devices can join with the same code. The server's `--max-devices` option changes that limit, up to 64, or turns groups off.
-- **Everyone can send**, to everyone or to the devices picked above the file area. Give your device a name so the others recognize it.
+- **Everyone can send**, to everyone or to the devices picked above the file area. Give your device a name so the others recognize it; it's used in groups only, and emptying the field brings back the default.
 - **Files for everyone stay on offer** while the sender's page is open: whoever joins later gets the offer too, until the sender presses *Stop sharing*.
 - **Untick it** to close the group: nobody new can join, but devices that were in it can still come back.
 

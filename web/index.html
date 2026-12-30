@@ -392,9 +392,9 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     if (/Linux/.test(ua)) return 'Linux computer';
     return 'Device';
   }
-  let chosenName = '';  // in groups people can name their device
+  let chosenName = '';  // in groups people can name their device; for two devices its type is enough
   try { chosenName = localStorage.getItem('ezxfer-name') || ''; } catch (_) {}
-  const myName = () => chosenName || deviceName();
+  const myName = () => (inGroup() && chosenName) || deviceName();
   function toast(msg, isErr) {
     const t = el('div', 'toast' + (isErr ? ' err' : ''), msg);
     $('toasts').appendChild(t);
@@ -609,7 +609,9 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   const sendOptions = () => inClear({ type: 'options', group: wantGroup, e2e: !!keyText });
 
   async function onOptions(m) {
+    const oldName = myName();
     group = m.group; e2eSession = !!m.e2e;
+    if (myName() !== oldName) readyPeers().forEach(sendInfo);  // names are for groups only
     if (!inGroup()) {
       for (const x of shares) x.all = false;  // offered to the group, not to whoever may come later
       const stays = all().find((p) => p.present) || all().find((p) => p.shown) || all()[0];
@@ -705,10 +707,12 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   }
   function restartHandshakes() { for (const p of peers.values()) if (p.present && !p.ready) rxQueue = rxQueue.then(() => startHandshake(p)); }
 
+  const sendInfo = (p) => toPeer(p, { type: 'info', name: myName(), instance: instanceId });
+
   function peerReady(p) {
     $('keyDialog').close();
     p.ready = p.shown = true; p.note = '';
-    toPeer(p, { type: 'info', name: myName(), instance: instanceId });
+    sendInfo(p);
     const g = p.greeting || {}; p.greeting = null;
     if (picking && !g.same) toPeer(p, { type: 'picking', active: true, what: picking });
     const quiet = g.same && (g.wasPicking || pickerDropQuiet());
@@ -1487,7 +1491,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     chosenName = e.target.value.trim().slice(0, 40);
     try { localStorage.setItem('ezxfer-name', chosenName); } catch (_) {}
     e.target.value = myName();
-    for (const p of readyPeers()) toPeer(p, { type: 'info', name: myName(), instance: instanceId });
+    readyPeers().forEach(sendInfo);
     showState();
   });
   $('myName').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
