@@ -34,7 +34,7 @@ How the code fits together, and what to know before changing it. User-facing doc
 | `web/check.js` | CRC32 per 1 MB chunk, file fingerprint, read-back check |
 | `tools/embed.c` | Turns a file into a C byte array at build time |
 | `tests/` | Unit, QR reference, integration and browser tests (see [Tests](#tests)) |
-| `docs/` | This guide and the README screenshots |
+| `docs/` | This guide, how to run behind a web server, and the README screenshots |
 
 ## Server (`src/server.c`)
 
@@ -248,7 +248,7 @@ make test   # everything; the TLS suites too when built with TLS
 
 `tests/browser.mjs` holds what both browser suites share: the browser, certificates, page mocks and helpers.
 
-Test-only dependencies: the `openssl` CLI, `pip install qrcode`, and `cd tests && npm install && npx playwright install chromium`.
+Test-only dependencies: the `openssl` CLI, `pip install qrcode`, and `cd tests && npm install && npx playwright install chromium`. Suites whose tools are missing are skipped.
 
 What the suites cover, beyond the basics:
 - **Unit:**
