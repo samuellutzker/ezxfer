@@ -32,7 +32,7 @@
 #define MSG_NOSIGNAL 0 /* SIGPIPE is ignored globally */
 #endif
 
-#define PLOPP_VERSION "1.4.0"
+#define PLOPP_VERSION "2.0.0"
 
 #define MAX_CONNS 512
 #define MAX_SESSIONS 256
