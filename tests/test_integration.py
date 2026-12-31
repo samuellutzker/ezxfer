@@ -9,6 +9,7 @@ self-signed certificate (verified by the client), plus TLS-specific tests.
 import base64
 import hashlib
 import json
+import platform
 import re
 import os
 import shutil
@@ -1100,6 +1101,24 @@ def test_tls_options():
     assert r.returncode == 1 and b"cannot load certificate" in r.stderr, r.stderr
     PASSED.append("tls_bad_pem_files")
     print("  ok  tls_bad_pem_files")
+
+    # without AES instructions, which OpenSSL can be told to ignore on x86, ChaCha20 comes first
+    if platform.machine().lower() in ("x86_64", "amd64"):
+        port = free_port()
+        env = dict(os.environ, OPENSSL_ia32cap="~0x200000200000000:~0x60000000000")
+        p = subprocess.Popen([BIN, "-p", str(port), "-q", *cert_args()], env=env)
+        try:
+            time.sleep(0.5)
+            for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
+                ctx = ssl.create_default_context(cafile=CERT)
+                ctx.maximum_version = version
+                with ctx.wrap_socket(socket.create_connection(("127.0.0.1", port)), server_hostname="127.0.0.1") as s:
+                    assert "CHACHA20" in s.cipher()[0], s.cipher()
+        finally:
+            p.terminate()
+            p.wait(5)
+        PASSED.append("tls_fastest_cipher")
+        print("  ok  tls_fastest_cipher")
 
 
 def main():

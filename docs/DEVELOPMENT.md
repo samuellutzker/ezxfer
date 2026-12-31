@@ -58,6 +58,8 @@ There are no threads and no locks.
 4. `handle_ws()`: parse frames, answer `ping`/`options`/`close`, reassemble fragments, and `relay()` everything else to the device it's addressed to.
 5. `conn_free()` → `session_detach()`, which tells the others `peer {connected:false}`.
 
+**Cipher.** The relay decrypts and encrypts every byte, so on a small machine the cipher decides the speed. `prefer_fastest_cipher()` times AES-256-GCM and ChaCha20-Poly1305 at startup and prefers ChaCha20 where it is faster: on processors without AES instructions, e.g. a Raspberry Pi 2 (36 against 10 MB/s).
+
 All socket I/O goes through `io_read()` / `io_write()`, which hide plain versus TLS. `poll()` can't see data OpenSSL has already decrypted, so the loop forces a read when `tls_pending()` is non-zero.
 
 **Addressing.** Every message between devices starts with one character, the *slot* of the receiver: `'0' + n`, so slots beyond 9 are `:`, `;`, … up to `o` for `MAX_DEVICES` = 64. `relay()` replaces it with the sender's slot and passes the rest on **unchanged**. Messages for the server start with `{`, so a device can't fake a server message to another one.
