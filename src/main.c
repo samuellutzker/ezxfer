@@ -26,6 +26,8 @@ static void usage(const char *prog)
             "                     without it the server speaks plain HTTP\n"
             "  -k, --key FILE     PEM private key for --cert (default: read the\n"
             "                     key from the --cert file)\n"
+            "      --cipher NAME  HTTPS cipher to prefer: aes, chacha, or auto for the\n"
+            "                     faster one on this machine (default auto)\n"
             "  -r, --redirect-page FILE\n"
             "                     while running, keep an HTML page at FILE that sends\n"
             "                     visitors here (for the web root of another server)\n"
@@ -58,6 +60,21 @@ static int int_arg(const char *what, const char *v, long min, long max, int *out
     return 0;
 }
 
+static int cipher_arg(const char *v, tls_cipher *out)
+{
+    if (!strcmp(v, "auto"))
+        *out = CIPHER_AUTO;
+    else if (!strcmp(v, "aes"))
+        *out = CIPHER_AES;
+    else if (!strcmp(v, "chacha"))
+        *out = CIPHER_CHACHA;
+    else {
+        fprintf(stderr, "invalid cipher: %s (auto, aes or chacha)\n", v);
+        return -1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     server_config cfg = {.bind_addr = "0.0.0.0", .port = 8080, .max_devices = 10, .session_timeout = 120};
@@ -87,6 +104,10 @@ int main(int argc, char **argv)
             str = &cfg.tls_cert;
         } else if (v && is_opt(a, "-k", "--key")) {
             str = &cfg.tls_key;
+        } else if (v && !strcmp(a, "--cipher")) {
+            if (cipher_arg(v, &cfg.tls_cipher) < 0)
+                return 2;
+            i++;
         } else if (v && is_opt(a, "-r", "--redirect-page")) {
             str = &cfg.redirect_page;
         } else if (is_opt(a, "-q", "--quiet")) {
@@ -106,6 +127,10 @@ int main(int argc, char **argv)
     }
     if (cfg.tls_key && !cfg.tls_cert) {
         fprintf(stderr, "--key requires --cert\n");
+        return 2;
+    }
+    if (cfg.tls_cipher != CIPHER_AUTO && !cfg.tls_cert) {
+        fprintf(stderr, "--cipher requires --cert\n");
         return 2;
     }
     return server_run(&cfg);

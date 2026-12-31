@@ -13,9 +13,16 @@ enum { TLS_WANT_READ = 1, TLS_WANT_WRITE = 2 };
 /* Non-zero if this binary was built with TLS support. */
 int tls_available(void);
 
+/* Which cipher to prefer; a browser that doesn't support it gets another one. */
+typedef enum { CIPHER_AUTO, CIPHER_AES, CIPHER_CHACHA } tls_cipher; /* auto: the faster one here */
+
 /* Load a PEM certificate chain and private key (key_file may be NULL when the
  * key is in cert_file). Returns 0 on success, or -1 with a message in err. */
-int tls_init(const char *cert_file, const char *key_file, char *err, size_t errsz);
+int tls_init(const char *cert_file, const char *key_file, tls_cipher cipher, char *err,
+             size_t errsz);
+
+/* The name of the preferred cipher, once initialized. */
+const char *tls_cipher_name(void);
 
 tls_conn *tls_new(int fd);
 

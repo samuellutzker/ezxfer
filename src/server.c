@@ -1030,6 +1030,8 @@ static void print_banner(const server_config *cfg)
     printf("\n  Plopp %s - browser file transfer\n\n", PLOPP_VERSION);
     printf("  Open on this computer:  %s://localhost:%d/\n", g_tls ? "https" : "http", cfg->port);
     printf("  Open on other devices:  %s/\n", origin);
+    if (g_tls)
+        printf("  Preferred cipher:       %s\n", tls_cipher_name());
     if (cfg->redirect_page)
         printf("  Redirect page:          %s\n", cfg->redirect_page);
     printf("\n");
@@ -1063,7 +1065,7 @@ int server_run(const server_config *cfg)
     render_page();
     if (cfg->tls_cert) {
         char err[512];
-        if (tls_init(cfg->tls_cert, cfg->tls_key, err, sizeof err) < 0) {
+        if (tls_init(cfg->tls_cert, cfg->tls_key, cfg->tls_cipher, err, sizeof err) < 0) {
             fprintf(stderr, "%s\n", err);
             return 1;
         }
