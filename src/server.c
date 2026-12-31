@@ -32,7 +32,7 @@
 #define MSG_NOSIGNAL 0 /* SIGPIPE is ignored globally */
 #endif
 
-#define EZX_VERSION "1.4.0"
+#define PLOPP_VERSION "1.4.0"
 
 #define MAX_CONNS 512
 #define MAX_SESSIONS 256
@@ -476,7 +476,7 @@ static void render_page(void)
     const char *src = g_template ? g_template : (const char *)index_html;
     size_t len = g_template ? g_template_len : index_html_len;
     static const struct { const char *ph; const char *val; } subst[] = {
-        {"{{VERSION}}", EZX_VERSION}, {"{{BUILD}}", g_build}};
+        {"{{VERSION}}", PLOPP_VERSION}, {"{{BUILD}}", g_build}};
     for (size_t i = 0; i < len;) {
         size_t k;
         for (k = 0; k < sizeof subst / sizeof subst[0]; k++)
@@ -627,7 +627,7 @@ static void ws_upgrade(conn *c, const http_request *req)
              "{\"type\":\"hello\",\"session\":\"%s\",\"url\":\"%s/?s=%s\",\"version\":\"%s\","
              "\"build\":\"%s\",\"slot\":%d,\"id\":\"%s\",\"owner\":%s,\"group\":\"%s\",\"e2e\":%s,"
              "\"max\":%d}",
-             s->code, origin, s->code, EZX_VERSION, g_build, slot, c->id,
+             s->code, origin, s->code, PLOPP_VERSION, g_build, slot, c->id,
              strcmp(c->id, s->owner) == 0 ? "true" : "false", GROUP_NAMES[s->room.group],
              s->e2e ? "true" : "false", g_cfg->max_devices);
     ws_send_text(c, msg);
@@ -1015,7 +1015,7 @@ static void print_banner(const server_config *cfg)
 {
     char origin[320];
     public_origin("", origin, sizeof origin);
-    printf("\n  ezxfer %s - browser file transfer\n\n", EZX_VERSION);
+    printf("\n  Plopp %s - browser file transfer\n\n", PLOPP_VERSION);
     printf("  Open on this computer:  %s://localhost:%d/\n", g_tls ? "https" : "http", cfg->port);
     printf("  Open on other devices:  %s/\n", origin);
     if (cfg->redirect_page)

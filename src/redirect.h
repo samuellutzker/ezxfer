@@ -1,10 +1,10 @@
-#ifndef EZX_REDIRECT_H
-#define EZX_REDIRECT_H
+#ifndef PLOPP_REDIRECT_H
+#define PLOPP_REDIRECT_H
 
 #include <stddef.h>
 
 /* A small HTML page, written into another web server's document root while
- * ezxfer runs, that sends visitors on to ezxfer (--redirect-page). */
+ * Plopp runs, that sends visitors on to Plopp (--redirect-page). */
 
 /* Writes the page to `path`. It leads to `url`; with `keep_host`, to the host
  * name the visitor used, with url's scheme and port. Replaces a page left

@@ -1,5 +1,5 @@
 // End-to-end browser tests (Playwright + Chromium).
-// Usage: node tests/e2e.mjs ./ezxfer [--tls]
+// Usage: node tests/e2e.mjs ./plopp [--tls]
 // With --tls the server runs with a self-signed certificate (HTTPS/WSS).
 // Test-only dependencies: playwright, jsqr (cd tests && npm install).
 import { spawn } from 'node:child_process';
@@ -22,9 +22,9 @@ try {
   await desk.addInitScript(mockWakeLock);
   const A = await desk.newPage(); watch(A, 'desktop');
   await A.goto(`${SCHEME}://127.0.0.1:${port}/`);
-  await A.waitForFunction(() => window.ezxfer && window.ezxfer.session);
-  const session = await A.evaluate(() => window.ezxfer.session);
-  const joinUrl = await A.evaluate(() => window.ezxfer.url);
+  await A.waitForFunction(() => window.plopp && window.plopp.session);
+  const session = await A.evaluate(() => window.plopp.session);
+  const joinUrl = await A.evaluate(() => window.plopp.url);
   await A.waitForFunction(() => { const i = document.getElementById('qr'); return i.complete && i.naturalWidth > 0; });
   assert((await A.textContent('#code')) === session, 'session code displayed');
   assert((await A.textContent('#pillText')) === 'Waiting for device', 'waiting pill');
@@ -37,7 +37,7 @@ try {
     const R = await desk.newPage();
     await R.goto(`http://127.0.0.1:${port}/`);
     assert(R.url().startsWith(`https://127.0.0.1:${port}/`), `redirected: ${R.url()}`);
-    await R.waitForFunction(() => window.ezxfer && window.ezxfer.session);
+    await R.waitForFunction(() => window.plopp && window.plopp.session);
     await R.close();
     ok('http:// is redirected to https://');
   }
@@ -100,12 +100,20 @@ try {
   await row(B, 'inList', 'holiday-video.mp4').locator('.st-done').waitFor();
   // iOS has no save dialog or streamed downloads: over HTTPS the file goes through
   // the browser's storage on disk, over plain HTTP through memory
-  const phoneVia = await B.evaluate(() => window.ezxfer.transfers().find((t) => t.name === 'holiday-video.mp4').via);
+  const phoneVia = await B.evaluate(() => window.plopp.transfers().find((t) => t.name === 'holiday-video.mp4').via);
   assert(phoneVia === (TLS ? 'storage' : 'memory'), 'phone received via ' + phoneVia);
   ok(`desktop -> phone 9 MB transfer (${phoneVia}), bytes identical`, `${Date.now() - t0} ms`);
 
+  // the logo's o drops when a file has arrived, unless the user prefers no animations
+  const drops = (page) => page.evaluate(() => getComputedStyle(document.querySelector('.word .o')).animationName);
+  assert((await drops(B)) === 'drop-o' && (await drops(A)) === 'none', 'logo animated on the receiving device only');
+  await B.emulateMedia({ reducedMotion: 'reduce' });
+  assert((await drops(B)) === 'none', 'logo stays still with reduced motion');
+  await B.emulateMedia({ reducedMotion: null });
+  ok('the logo announces a received file, but not with reduced motion');
+
   // A file of many GB that could only be kept in memory: warned about before accepting.
-  await B.evaluate(() => window.__sock.onmessage({ data: window.ezxfer.peers()[0].slot + JSON.stringify({ type: 'offer', id: 4711, name: 'huge.mov', size: 9.2e9, mime: 'video/quicktime' }) }));
+  await B.evaluate(() => window.__sock.onmessage({ data: window.plopp.peers()[0].slot + JSON.stringify({ type: 'offer', id: 4711, name: 'huge.mov', size: 9.2e9, mime: 'video/quicktime' }) }));
   const huge = row(B, 'inList', 'huge.mov');
   await huge.locator('.status', { hasText: 'Wants to send you' }).waitFor();
   assert((await huge.locator('.status').textContent()).includes('Large for this browser') === !TLS, 'warning only where memory is the only way');
@@ -114,7 +122,7 @@ try {
     B.once('dialog', (d) => { asked = d.message(); d.dismiss(); });
     await huge.getByRole('button', { name: 'Accept' }).click();
     assert(/in memory/.test(asked) && /8\.6 GB/.test(asked) && /HTTPS/.test(asked), 'asked before accepting: ' + asked);
-    assert((await B.evaluate(() => window.ezxfer.transfers().find((t) => t.name === 'huge.mov').state)) === 'offered', 'not accepted');
+    assert((await B.evaluate(() => window.plopp.transfers().find((t) => t.name === 'huge.mov').state)) === 'offered', 'not accepted');
   }
   await huge.getByRole('button', { name: 'Decline' }).click();
   ok(TLS ? 'a huge offer needs no warning where files go to storage' : 'a huge offer that could only go to memory is warned about; declining the warning keeps it offered');
@@ -243,24 +251,24 @@ try {
   await row(A, 'inList', 'gone-before.bin').getByRole('button', { name: 'Accept' }).click();
   await row(B, 'outList', 'gone-before.bin').locator('.st-err', { hasText: 'Could not read file' }).waitFor();
   await row(A, 'inList', 'gone-before.bin').locator('.st-err', { hasText: 'Cancelled' }).waitFor();
-  assert(await A.evaluate(() => window.ezxfer.connected), 'still connected');
+  assert(await A.evaluate(() => window.plopp.connected), 'still connected');
   const midPath = path.join(OUT, 'gone-midway.bin');
   fs.writeFileSync(midPath, randomBytes(96 * 1024 * 1024));
   await A.setInputFiles('#fileInput', midPath);
   await row(B, 'inList', 'gone-midway.bin').getByRole('button', { name: 'Accept' }).click();
-  await B.waitForFunction(() => (window.ezxfer.transfers().find((t) => t.name === 'gone-midway.bin') || {}).bytes > 4e6);
+  await B.waitForFunction(() => (window.plopp.transfers().find((t) => t.name === 'gone-midway.bin') || {}).bytes > 4e6);
   fs.unlinkSync(midPath);
   await row(A, 'outList', 'gone-midway.bin').locator('.st-err').waitFor({ timeout: 20000 });
   await row(B, 'inList', 'gone-midway.bin').locator('.st-err').waitFor({ timeout: 20000 });
-  const connsAfter = await A.evaluate(() => window.ezxfer.connections);
+  const connsAfter = await A.evaluate(() => window.plopp.connections);
   await new Promise((r) => setTimeout(r, 3000));
-  assert((await A.evaluate(() => window.ezxfer.connections)) === connsAfter, 'no reconnect loop');
-  await A.waitForFunction(() => window.ezxfer.connected);
+  assert((await A.evaluate(() => window.plopp.connections)) === connsAfter, 'no reconnect loop');
+  await A.waitForFunction(() => window.plopp.connected);
   ok('file deleted before or during a transfer fails cleanly ("Could not read file")',
      await row(A, 'outList', 'gone-midway.bin').locator('.st-err').textContent());
 
   // ---------- resume: receiving phone loses its network mid-transfer ----------
-  const progress = (page, name) => page.evaluate((n) => (window.ezxfer.transfers().find((t) => t.name === n) || {}).bytes || 0, name);
+  const progress = (page, name) => page.evaluate((n) => (window.plopp.transfers().find((t) => t.name === n) || {}).bytes || 0, name);
   const bigPath = path.join(OUT, 'movie.mov');
   fs.writeFileSync(bigPath, randomBytes(80 * 1024 * 1024));
   const bigSha = sha(fs.readFileSync(bigPath));
@@ -268,13 +276,13 @@ try {
   const dlBig = B.waitForEvent('download', { timeout: 120000 });
   dlBig.catch(() => {});
   await row(B, 'inList', 'movie.mov').getByRole('button', { name: 'Accept' }).click();
-  await B.waitForFunction(() => (window.ezxfer.transfers().find((t) => t.name === 'movie.mov') || {}).bytes > 20e6);
-  await B.evaluate(() => window.ezxfer.dropConnection(true));  // vanishes without closing the socket
+  await B.waitForFunction(() => (window.plopp.transfers().find((t) => t.name === 'movie.mov') || {}).bytes > 20e6);
+  await B.evaluate(() => window.plopp.dropConnection(true));  // vanishes without closing the socket
   const pausedAt = await progress(B, 'movie.mov');
-  assert((await B.evaluate(() => window.ezxfer.transfers().find((t) => t.name === 'movie.mov').paused)), 'phone shows paused');
+  assert((await B.evaluate(() => window.plopp.transfers().find((t) => t.name === 'movie.mov').paused)), 'phone shows paused');
   const got80 = fs.readFileSync(await (await dlBig).path());
   assert(got80.length === 80 * 1024 * 1024 && sha(got80) === bigSha, 'resumed download identical');
-  assert((await B.evaluate(() => window.ezxfer.resumes)) >= 1, 'phone resumed');
+  assert((await B.evaluate(() => window.plopp.resumes)) >= 1, 'phone resumed');
   await row(A, 'outList', 'movie.mov').locator('.st-done').waitFor();
   fs.unlinkSync(bigPath);
   ok('receiver drops mid-transfer, reconnects and resumes; bytes identical', `paused at ${(pausedAt / 1e6).toFixed(0)} MB`);
@@ -285,12 +293,12 @@ try {
   const upSha = sha(fs.readFileSync(upPath));
   await B.setInputFiles('#fileInput', upPath);
   await row(A, 'inList', 'VID_0001.mp4').getByRole('button', { name: 'Accept' }).click();
-  await B.waitForFunction(() => (window.ezxfer.transfers().find((t) => t.name === 'VID_0001.mp4') || {}).bytes > 12e6);
-  await B.evaluate(() => window.ezxfer.dropConnection(false));
+  await B.waitForFunction(() => (window.plopp.transfers().find((t) => t.name === 'VID_0001.mp4') || {}).bytes > 12e6);
+  await B.evaluate(() => window.plopp.dropConnection(false));
   await A.waitForFunction(() => window.__saved && window.__saved['VID_0001.mp4'], null, { timeout: 120000 });
   const upSaved = await A.evaluate(() => window.__saved['VID_0001.mp4']);
   assert(upSaved.sha === upSha, 'resumed upload identical');
-  assert((await A.evaluate(() => window.ezxfer.resumes)) >= 1, 'desktop resumed');
+  assert((await A.evaluate(() => window.plopp.resumes)) >= 1, 'desktop resumed');
   await row(B, 'outList', 'VID_0001.mp4').locator('.st-done').waitFor();
   fs.unlinkSync(upPath);
   ok('sender drops mid-transfer, reconnects and resumes; bytes identical');
@@ -310,8 +318,8 @@ try {
   // Android drops the connection while its picker is open and can't reconnect
   // until the user is back: go offline, close the socket, wait a while.
   await phoneCtx.setOffline(true);
-  await B.evaluate(() => window.ezxfer.dropConnection(false));
-  await A.waitForFunction(() => !window.ezxfer.connected);
+  await B.evaluate(() => window.plopp.dropConnection(false));
+  await A.waitForFunction(() => !window.plopp.connected);
   await new Promise((r) => setTimeout(r, 3000));
   assert(await A.evaluate(() => document.body.classList.contains('connected')), 'stays on the transfer screen');
   assert((await A.textContent('#pillText')) === 'Choosing files…', 'pill says choosing files');
@@ -328,7 +336,7 @@ try {
   ok('connection lost while choosing files shows "Choosing files…", not a disconnect');
 
   // ...whereas losing the connection otherwise (e.g. app backgrounded) is reported
-  await B.evaluate(() => window.ezxfer.dropConnection(false));
+  await B.evaluate(() => window.plopp.dropConnection(false));
   await A.waitForFunction(() => window.__toasts.some((t) => t.includes('Device disconnected')), null, { timeout: 5000 });
   await B.waitForFunction(() => document.body.classList.contains('connected'));
   await A.waitForFunction(() => document.body.classList.contains('connected'));
@@ -354,15 +362,15 @@ try {
   await A.waitForFunction(() => document.getElementById('pillText').textContent === 'Choosing where to save…');
   await B.evaluate(() => window.dispatchEvent(new Event('blur')));  // the save prompt takes over
   await phoneCtx.setOffline(true);
-  await B.evaluate(() => window.ezxfer.dropConnection(false));
-  await A.waitForFunction(() => !window.ezxfer.connected);
+  await B.evaluate(() => window.plopp.dropConnection(false));
+  await A.waitForFunction(() => !window.plopp.connected);
   await new Promise((r) => setTimeout(r, 4000));  // longer than the 3 s withdrawal
   assert((await A.textContent('#pillText')) === 'Choosing where to save…', 'still choosing where to save');
   assert(await A.evaluate(() => document.body.classList.contains('connected')), 'stays on the transfer screen');
   assert((await A.locator('.toast', { hasText: 'disconnected' }).count()) === toastsBefore, 'no disconnect message');
   await phoneCtx.setOffline(false);
   await B.evaluate(() => window.dispatchEvent(new Event('focus')));  // back from the prompt
-  await A.waitForFunction(() => window.ezxfer.connected && document.getElementById('pillText').textContent === 'Connected');
+  await A.waitForFunction(() => window.plopp.connected && document.getElementById('pillText').textContent === 'Connected');
   await row(A, 'outList', 'to-phone.pdf').locator('.st-done').waitFor();
   assert((await newToasts(B, 'reconnect')).length === 0, 'the phone says nothing either: ' + await newToasts(B, 'reconnect'));
   ok('phone choosing a save location: connection loss shows as "Choosing where to save…", not a disconnect');
@@ -376,7 +384,7 @@ try {
 
   // ---------- files picked while the connection is down are not lost ----------
   // (phones often lose the connection while their file picker is open)
-  await B.evaluate(() => window.ezxfer.dropConnection(true));
+  await B.evaluate(() => window.plopp.dropConnection(true));
   const picked = randomBytes(300000);
   await B.setInputFiles('#fileInput', { name: 'picked-offline.jpg', mimeType: 'image/jpeg', buffer: picked });
   await row(A, 'inList', 'picked-offline.jpg').getByRole('button', { name: 'Accept' }).click();
@@ -385,11 +393,11 @@ try {
   ok('files picked while disconnected are offered once the connection is back');
 
   // ---------- a connection that died silently is noticed on returning to the page ----------
-  const conns = await B.evaluate(() => window.ezxfer.connections);
-  await B.evaluate(() => window.ezxfer.freezeConnection());  // socket "open", nothing arrives
+  const conns = await B.evaluate(() => window.plopp.connections);
+  await B.evaluate(() => window.plopp.freezeConnection());  // socket "open", nothing arrives
   t0 = Date.now();
   await B.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));  // back on the page
-  await B.waitForFunction((n) => window.ezxfer.connections > n && document.body.classList.contains('connected'), conns,
+  await B.waitForFunction((n) => window.plopp.connections > n && document.body.classList.contains('connected'), conns,
     { timeout: 10000 });
   await A.waitForFunction(() => document.body.classList.contains('connected'));
   ok('dead connection detected on return and replaced', `${Date.now() - t0} ms`);
@@ -397,7 +405,7 @@ try {
   // ---------- the phone reloads the page (as Android does to background tabs) ----------
   await B.reload();
   await B.waitForFunction(() => document.body.classList.contains('connected'));
-  assert((await B.evaluate(() => window.ezxfer.session)) === session, 'same session after reload');
+  assert((await B.evaluate(() => window.plopp.session)) === session, 'same session after reload');
   const afterReload = randomBytes(200000);
   await B.setInputFiles('#fileInput', { name: 'after-reload.png', mimeType: 'image/png', buffer: afterReload });
   await row(A, 'inList', 'after-reload.png').getByRole('button', { name: 'Accept' }).click();
@@ -410,7 +418,7 @@ try {
   fs.writeFileSync(relPath, randomBytes(64 * 1024 * 1024));
   await B.setInputFiles('#fileInput', relPath);
   await row(A, 'inList', 'interrupted.bin').getByRole('button', { name: 'Accept' }).click();
-  await A.waitForFunction(() => (window.ezxfer.transfers().find((t) => t.name === 'interrupted.bin') || {}).bytes > 4e6);
+  await A.waitForFunction(() => (window.plopp.transfers().find((t) => t.name === 'interrupted.bin') || {}).bytes > 4e6);
   await B.reload();
   await row(A, 'inList', 'interrupted.bin').locator('.st-err').waitFor({ timeout: 15000 });
   await B.waitForFunction(() => document.body.classList.contains('connected'));
@@ -447,10 +455,10 @@ try {
   const dlApk = P.waitForEvent('download', { timeout: 120000 });
   dlApk.catch(() => {});  // awaited below; don't crash the run if a step before fails
   await row(P, 'inList', 'app-release.apk').getByRole('button', { name: 'Accept' }).click();
-  const apkInfo = () => P.evaluate(() => window.ezxfer.transfers().find((t) => t.name === 'app-release.apk') || {});
-  await P.waitForFunction(() => (window.ezxfer.transfers().find((t) => t.name === 'app-release.apk') || {}).bytes > 10e6);
+  const apkInfo = () => P.evaluate(() => window.plopp.transfers().find((t) => t.name === 'app-release.apk') || {});
+  await P.waitForFunction(() => (window.plopp.transfers().find((t) => t.name === 'app-release.apk') || {}).bytes > 10e6);
   assert((await apkInfo()).via === 'stream', 'android uses the streamed download: ' + (await apkInfo()).via);
-  await P.evaluate(() => window.ezxfer.dropConnection(true));  // and survives a reconnect while streaming
+  await P.evaluate(() => window.plopp.dropConnection(true));  // and survives a reconnect while streaming
   const apkDl = await dlApk;
   assert(apkDl.suggestedFilename() === 'app-release.apk', 'streamed filename ' + apkDl.suggestedFilename());
   const gotApk = fs.readFileSync(await apkDl.path());
@@ -468,13 +476,13 @@ try {
   const other = await browser.newContext({ viewport: { width: 1000, height: 800 }, ignoreHTTPSErrors: true });
   const C = await other.newPage(); watch(C, 'computer2');
   await C.goto(`${SCHEME}://127.0.0.1:${port}/`);
-  await C.waitForFunction(() => window.ezxfer.session);
-  assert((await C.evaluate(() => window.ezxfer.session)) !== session, 'C got its own session');
+  await C.waitForFunction(() => window.plopp.session);
+  assert((await C.evaluate(() => window.plopp.session)) !== session, 'C got its own session');
   await C.fill('#joinCode', session.toLowerCase());
   await C.click('#joinForm button[type=submit]');
   await C.waitForFunction(() => document.body.classList.contains('connected'));
   await A.waitForFunction(() => document.body.classList.contains('connected'));
-  assert((await C.evaluate(() => window.ezxfer.session)) === session, 'C joined A');
+  assert((await C.evaluate(() => window.plopp.session)) === session, 'C joined A');
   const note = Buffer.from('typed-code transfer works');
   await C.setInputFiles('#fileInput', { name: 'note.txt', mimeType: 'text/plain', buffer: note });
   await row(A, 'inList', 'note.txt').getByRole('button', { name: 'Accept' }).click();
@@ -486,14 +494,14 @@ try {
   const D = await (await browser.newContext({ ignoreHTTPSErrors: true })).newPage(); watch(D, 'third');
   await D.goto(`${SCHEME}://127.0.0.1:${port}/?s=${session}`);
   await D.locator('.toast', { hasText: 'already has two devices' }).waitFor();
-  await D.waitForFunction((s) => window.ezxfer.session && window.ezxfer.session !== s, session);
+  await D.waitForFunction((s) => window.plopp.session && window.plopp.session !== s, session);
   ok('third device is told the session is full and gets a new one');
 
   // ---------- unknown code falls back to a fresh session ----------
   const E = await (await browser.newContext({ ignoreHTTPSErrors: true })).newPage(); watch(E, 'stale');
   await E.goto(`${SCHEME}://127.0.0.1:${port}/?s=NOPE99`);
   await E.locator('.toast', { hasText: 'not found' }).waitFor();
-  await E.waitForFunction(() => window.ezxfer.session && window.ezxfer.session !== 'NOPE99');
+  await E.waitForFunction(() => window.plopp.session && window.plopp.session !== 'NOPE99');
   ok('stale session link falls back to a new session');
 
   // ---------- a sender in a background tab keeps full speed ----------
@@ -512,8 +520,8 @@ try {
     await R1.addInitScript(() => { window.__writeRate = 25e6; });
     await R1.addInitScript(mockSavePicker);
     await R1.goto(`${SCHEME}://127.0.0.1:${port}/`);
-    await R1.waitForFunction(() => window.ezxfer.session);
-    await S1.goto(`${SCHEME}://127.0.0.1:${port}/?s=` + await R1.evaluate(() => window.ezxfer.session));
+    await R1.waitForFunction(() => window.plopp.session);
+    await S1.goto(`${SCHEME}://127.0.0.1:${port}/?s=` + await R1.evaluate(() => window.plopp.session));
     await S1.waitForFunction(() => document.body.classList.contains('connected'));
     const bgPath = path.join(OUT, 'background.bin');
     fs.writeFileSync(bgPath, randomBytes(64 * 1024 * 1024));
@@ -553,11 +561,11 @@ try {
     // control: without encryption the recorder does see the file and its name
     const H0 = await ctx('plain-host'), P0 = await ctx('plain-peer');
     await H0.goto(`${SCHEME}://127.0.0.1:${port}/`);
-    await H0.waitForFunction(() => window.ezxfer.session);
+    await H0.waitForFunction(() => window.plopp.session);
     assert(!(await H0.isChecked('#e2eToggle')) && (await H0.isVisible('#e2eToggle')), 'offered with HTTPS, off by default');
-    await P0.goto(await H0.evaluate(() => window.ezxfer.url));
-    await H0.waitForFunction(() => window.ezxfer.connected);
-    assert(!(await H0.evaluate(() => window.ezxfer.encrypted)) && (await H0.isHidden('#lock')), 'plain session');
+    await P0.goto(await H0.evaluate(() => window.plopp.url));
+    await H0.waitForFunction(() => window.plopp.connected);
+    assert(!(await H0.evaluate(() => window.plopp.encrypted)) && (await H0.isHidden('#lock')), 'plain session');
     await transfer(H0, P0, NAME, secretFile(1000));
     const plainLeaks = await H0.evaluate((n) => window.__leaks(n), [MARK, NAME]);
     assert(plainLeaks.length === 2, 'control: plaintext visible without encryption: ' + plainLeaks);
@@ -567,13 +575,13 @@ try {
     // host turns encryption on: the key appears and goes into the link and QR code
     const H = await ctx('e2e-host'), P = await ctx('e2e-peer');
     await H.goto(`${SCHEME}://127.0.0.1:${port}/`);
-    await H.waitForFunction(() => window.ezxfer.session);
+    await H.waitForFunction(() => window.plopp.session);
     const toggleAt = (await H.locator('#e2eToggle').boundingBox()).y;
     await H.check('#e2eToggle');
     assert((await H.locator('#e2eToggle').boundingBox()).y === toggleAt, 'the checkbox stays where it was');
     const key = (await H.textContent('#keyText')).trim();
     assert(/^[A-Z2-9]{5}(-[A-Z2-9]{5}){3}$/.test(key), 'key shown: ' + key);
-    const link = await H.evaluate(() => window.ezxfer.joinLink);
+    const link = await H.evaluate(() => window.plopp.joinLink);
     await H.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     await H.click('#copyBtn');
     assert((await H.evaluate(() => navigator.clipboard.readText())) === link, 'copy button copies the link with the key');
@@ -584,8 +592,8 @@ try {
     }
     // the phone opens the link from the QR code
     await P.goto(link);
-    await H.waitForFunction(() => window.ezxfer.connected && window.ezxfer.encrypted);
-    await P.waitForFunction(() => window.ezxfer.connected && window.ezxfer.encrypted);
+    await H.waitForFunction(() => window.plopp.connected && window.plopp.encrypted);
+    await P.waitForFunction(() => window.plopp.connected && window.plopp.encrypted);
     assert(await H.isVisible('#lock') && await P.isVisible('#lock'), 'both show the lock');
     assert(!P.url().includes('#'), 'key removed from the address bar: ' + P.url());
     await H.screenshot({ path: path.join(OUT, 'desktop-encrypted.png') });
@@ -612,17 +620,17 @@ try {
     // anything not sealed with the key is ignored: injected plaintext, garbage and
     // the device's own boxes bounced back to it
     const own = await P.evaluate(async () => (await Promise.all(window.__frames.out)).find((f) => typeof f === 'string' && f.includes('"sealed"')));
-    const before = await P.evaluate(() => window.ezxfer.rejected);
+    const before = await P.evaluate(() => window.plopp.rejected);
     await P.evaluate((ownBox) => {
       const deliver = (data) => window.__sock.onmessage({ data });
-      const slot = window.ezxfer.peers()[0].slot;  // as if from the other device
+      const slot = window.plopp.peers()[0].slot;  // as if from the other device
       deliver(slot + JSON.stringify({ type: 'offer', id: 4242, name: 'injected.exe', size: 10, mime: '' }));
       deliver(slot + JSON.stringify({ type: 'sealed', box: btoa('x'.repeat(64)) }));
       deliver(slot + ownBox.slice(1));
       deliver(new Uint8Array(1 + 12 + 100).fill(48 + slot, 0, 1).buffer);
     }, own);
-    await P.waitForFunction((b) => window.ezxfer.rejected >= b + 4, before);
-    assert(!(await P.evaluate(() => window.ezxfer.transfers().some((t) => t.name === 'injected.exe'))), 'no injected offer');
+    await P.waitForFunction((b) => window.plopp.rejected >= b + 4, before);
+    assert(!(await P.evaluate(() => window.plopp.transfers().some((t) => t.name === 'injected.exe'))), 'no injected offer');
     ok('unsealed, forged and reflected messages are dropped');
 
     // an encrypted transfer resumes after the connection drops
@@ -630,34 +638,34 @@ try {
     await H.evaluate(() => { window.__writeRate = 8e6; });  // slow enough to still be running when the connection drops
     await P.setInputFiles('#fileInput', { name: 'resume.bin', mimeType: 'application/octet-stream', buffer: resumeBuf });
     await row(H, 'inList', 'resume.bin').getByRole('button', { name: 'Accept' }).click();
-    await H.waitForFunction(() => (window.ezxfer.transfers().find((t) => t.name === 'resume.bin') || {}).bytes > 6e6);
-    await P.evaluate(() => window.ezxfer.dropConnection(false));
+    await H.waitForFunction(() => (window.plopp.transfers().find((t) => t.name === 'resume.bin') || {}).bytes > 6e6);
+    await P.evaluate(() => window.plopp.dropConnection(false));
     await H.waitForFunction(() => window.__saved['resume.bin'], null, { timeout: 60000 });
     assert((await H.evaluate(() => window.__saved['resume.bin'].sha)) === sha(resumeBuf), 'resumed encrypted transfer intact');
-    assert((await H.evaluate(() => window.ezxfer.resumes)) >= 1, 'resumed');
+    assert((await H.evaluate(() => window.plopp.resumes)) >= 1, 'resumed');
     await H.evaluate(() => { window.__writeRate = 0; });
     ok('encrypted transfer resumes after a dropped connection; bytes identical');
 
     // the phone reloads: it keeps the key (the link no longer has it) and reconnects encrypted
     await P.reload();
-    await P.waitForFunction(() => window.ezxfer.connected && window.ezxfer.encrypted);
-    await H.waitForFunction(() => window.ezxfer.connected && window.ezxfer.encrypted);
+    await P.waitForFunction(() => window.plopp.connected && window.plopp.encrypted);
+    await H.waitForFunction(() => window.plopp.connected && window.plopp.encrypted);
     ok('reloaded page keeps the key and reconnects encrypted');
 
     // joining by typing the code: the joiner is told a key is needed and asked for it
     const J = await ctx('typed-joiner');
     const H2 = await ctx('e2e-host2');
     await H2.goto(`${SCHEME}://127.0.0.1:${port}/`);
-    await H2.waitForFunction(() => window.ezxfer.session);
+    await H2.waitForFunction(() => window.plopp.session);
     await H2.check('#e2eToggle');
-    const key2 = (await H2.textContent('#keyText')).trim(), code2 = await H2.evaluate(() => window.ezxfer.session);
+    const key2 = (await H2.textContent('#keyText')).trim(), code2 = await H2.evaluate(() => window.plopp.session);
     await J.goto(`${SCHEME}://127.0.0.1:${port}/`);
-    await J.waitForFunction(() => window.ezxfer.session);
+    await J.waitForFunction(() => window.plopp.session);
     await J.fill('#joinCode', code2);
     await J.click('#joinForm button[type=submit]');
     await J.locator('#keyDialog[open]').waitFor();
     await H2.waitForFunction(() => document.getElementById('pillText').textContent === 'Waiting for the other device to enter the key');
-    assert(!(await J.evaluate(() => window.ezxfer.connected)) && !(await H2.evaluate(() => window.ezxfer.connected)), 'not connected yet');
+    assert(!(await J.evaluate(() => window.plopp.connected)) && !(await H2.evaluate(() => window.plopp.connected)), 'not connected yet');
     await J.screenshot({ path: path.join(OUT, 'enter-key.png') });
     await J.fill('#keyInput', E2E_wrongKey(key2));
     await J.click('#keyForm button.primary');
@@ -678,8 +686,8 @@ try {
     await J.fill('#keyInput', key2.toLowerCase().replace(/-/g, ' '));  // pasted in another form
     assert((await J.inputValue('#keyInput')) === key2, 'pasted key normalized');
     await J.click('#keyForm button.primary');
-    await J.waitForFunction(() => window.ezxfer.connected && window.ezxfer.encrypted);
-    await H2.waitForFunction(() => window.ezxfer.connected && window.ezxfer.encrypted);
+    await J.waitForFunction(() => window.plopp.connected && window.plopp.encrypted);
+    await H2.waitForFunction(() => window.plopp.connected && window.plopp.encrypted);
     assert(!(await J.locator('#keyDialog[open]').count()), 'dialog closed');
     await transfer(J, H2, NAME, secretFile(200000));
     assert((await J.evaluate((n) => window.__leaks(n), [MARK, NAME])).length === 0, 'nothing leaked');
@@ -688,28 +696,28 @@ try {
     // leaving from the key dialog starts an own session
     const L = await ctx('leaver');
     await L.goto(`${SCHEME}://127.0.0.1:${port}/`);
-    await L.waitForFunction(() => window.ezxfer.session);
+    await L.waitForFunction(() => window.plopp.session);
     const H3 = await ctx('e2e-host3');
     await H3.goto(`${SCHEME}://127.0.0.1:${port}/`);
-    await H3.waitForFunction(() => window.ezxfer.session);
+    await H3.waitForFunction(() => window.plopp.session);
     await H3.check('#e2eToggle');
-    await L.fill('#joinCode', await H3.evaluate(() => window.ezxfer.session));
+    await L.fill('#joinCode', await H3.evaluate(() => window.plopp.session));
     await L.click('#joinForm button[type=submit]');
     await L.locator('#keyDialog[open]').waitFor();
     await L.click('#keyLeave');
-    await L.waitForFunction((s) => window.ezxfer.session && window.ezxfer.session !== s && !document.querySelector('#keyDialog[open]'),
-      await H3.evaluate(() => window.ezxfer.session));
+    await L.waitForFunction((s) => window.plopp.session && window.plopp.session !== s && !document.querySelector('#keyDialog[open]'),
+      await H3.evaluate(() => window.plopp.session));
     ok('leaving from the key dialog goes back to an own session');
     for (const pg of [H, P, J, H2, L, H3]) await pg.context().close();
   }
 
   // ---------- behind another web server, under a path ----------
-  // The proxy forwards only /ezxfer/ (without that prefix) and, with --tls, handles
+  // The proxy forwards only /plopp/ (without that prefix) and, with --tls, handles
   // HTTPS itself. Anything the page requests outside the path would get a 404.
   {
     const [backPort, frontPort] = [await freePort(), await freePort()];
     const stray = [];
-    const inner = (req) => (req.url.startsWith('/ezxfer/') ? req.url.slice('/ezxfer'.length) : (stray.push(req.url), null));
+    const inner = (req) => (req.url.startsWith('/plopp/') ? req.url.slice('/plopp'.length) : (stray.push(req.url), null));
     const forward = (req, url) => http.request({ host: '127.0.0.1', port: backPort, method: req.method, path: url,
       headers: { ...req.headers, host: `127.0.0.1:${backPort}` } });  // as nginx does by default
     const onRequest = (req, res) => {
@@ -730,7 +738,7 @@ try {
       }).end();
     });
     await new Promise((r) => front.listen(frontPort, '127.0.0.1', r));
-    const site = `${SCHEME}://127.0.0.1:${frontPort}/ezxfer`;
+    const site = `${SCHEME}://127.0.0.1:${frontPort}/plopp`;
     const back = spawn(BIN, ['-p', String(backPort), '-b', '127.0.0.1', '--quiet', '--url', site], { stdio: 'inherit' });
     try {
       await new Promise((r) => setTimeout(r, 300));
@@ -739,21 +747,21 @@ try {
       await droid.addInitScript(() => { delete window.showSaveFilePicker; });
       const D = await deskCtx.newPage(), M = await droid.newPage(); watch(D, 'proxied desktop'); watch(M, 'proxied phone');
       await D.goto(site + '/');
-      await D.waitForFunction(() => window.ezxfer && window.ezxfer.session);
-      const link = await D.evaluate(() => window.ezxfer.url);
-      assert(link === `${site}/?s=${await D.evaluate(() => window.ezxfer.session)}`, 'join link keeps the path: ' + link);
-      assert(new URL(D.url()).pathname === '/ezxfer/', 'address keeps the path: ' + D.url());
+      await D.waitForFunction(() => window.plopp && window.plopp.session);
+      const link = await D.evaluate(() => window.plopp.url);
+      assert(link === `${site}/?s=${await D.evaluate(() => window.plopp.session)}`, 'join link keeps the path: ' + link);
+      assert(new URL(D.url()).pathname === '/plopp/', 'address keeps the path: ' + D.url());
       await M.goto(link);
       await M.waitForFunction(() => document.body.classList.contains('connected'));
       const data = randomBytes(5 * 1024 * 1024 + 3);
       await D.setInputFiles('#fileInput', { name: 'proxied.bin', mimeType: 'application/octet-stream', buffer: data });
       const [saved] = await Promise.all([M.waitForEvent('download'), row(M, 'inList', 'proxied.bin').getByRole('button', { name: 'Accept' }).click()]);
       assert(sha(fs.readFileSync(await saved.path())) === sha(data), 'proxied transfer identical');
-      const via = await M.evaluate(() => window.ezxfer.transfers()[0].via);
+      const via = await M.evaluate(() => window.plopp.transfers()[0].via);
       assert(via === 'stream', 'service worker works under the path: ' + via);
       await M.click('#leaveBtn');
-      await M.waitForFunction((s) => window.ezxfer.session && window.ezxfer.session !== s, new URL(link).searchParams.get('s'));
-      assert(new URL(M.url()).pathname === '/ezxfer/', 'leaving stays under the path: ' + M.url());
+      await M.waitForFunction((s) => window.plopp.session && window.plopp.session !== s, new URL(link).searchParams.get('s'));
+      assert(new URL(M.url()).pathname === '/plopp/', 'leaving stays under the path: ' + M.url());
       assert(!stray.some((u) => u !== '/favicon.ico'), 'requests outside the path: ' + stray);
       await deskCtx.close(); await droid.close();
       ok('works under a path behind a reverse proxy: join link, streamed download, leaving');
@@ -769,11 +777,11 @@ try {
       await new Promise((r) => setTimeout(r, 300));
       const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
       const V = await ctx.newPage(); watch(V, 'redirected');
-      await V.goto(`http://localhost:${web.address().port}/ezxfer/`);
+      await V.goto(`http://localhost:${web.address().port}/plopp/`);
       await V.waitForURL(`${SCHEME}://localhost:${directPort}/**`);
-      await V.waitForFunction(() => window.ezxfer && window.ezxfer.session);
+      await V.waitForFunction(() => window.plopp && window.plopp.session);
       await ctx.close();
-      ok('the redirect page leads to ezxfer on the same host name');
+      ok('the redirect page leads to Plopp on the same host name');
     } finally { direct.kill('SIGTERM'); web.close(); web.closeAllConnections(); }
   }
 
@@ -788,7 +796,7 @@ try {
   await new Promise((r) => server.once('exit', r));
   server = spawn(BIN, ['-p', String(port), '--quiet', ...certArgs, '--web', tplPath], { stdio: 'inherit' });
   await C.waitForFunction(() => document.documentElement.innerHTML.includes('next-build-marker'), null, { timeout: 20000 });
-  await C.waitForFunction(() => window.ezxfer && window.ezxfer.session);
+  await C.waitForFunction(() => window.plopp && window.plopp.session);
   ok('page left open across a server upgrade reloads itself');
 
   // ---------- server restart: clients reconnect automatically ----------
@@ -798,7 +806,7 @@ try {
   await A.waitForFunction(() => document.getElementById('pillText').textContent === 'Reconnecting…');
   const server2 = spawn(BIN, ['-p', String(port), '--quiet', ...certArgs], { stdio: 'inherit' });
   try {
-    await A.waitForFunction((s) => window.ezxfer.session && window.ezxfer.session !== s &&
+    await A.waitForFunction((s) => window.plopp.session && window.plopp.session !== s &&
       document.getElementById('pillText').textContent === 'Waiting for device', session, { timeout: 20000 });
     ok('page reconnects after a server restart');
   } finally { server2.kill('SIGTERM'); }

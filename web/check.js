@@ -1,4 +1,4 @@
-// ezxfer integrity check: CRC32 checksums of each 1 MB chunk of a file.
+// Plopp integrity check: CRC32 checksums of each 1 MB chunk of a file.
 //
 // The sender checksums every chunk it reads and sends a fingerprint of all of
 // them with "eof". The receiver checksums every chunk it receives, compares

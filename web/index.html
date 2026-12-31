@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b0d14">
 <meta name="color-scheme" content="dark light">
-<title>ezxfer</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%237c5cff'/%3E%3Cstop offset='1' stop-color='%2300d4ff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M10 13h12l-4-4M22 19H10l4 4' stroke='white' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<title>Plopp</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%232563ff'/%3E%3Cstop offset='1' stop-color='%231fb6ff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cg stroke='white' fill='none' stroke-linecap='round'%3E%3Ccircle cx='16' cy='19.5' r='6' stroke-width='3.8'/%3E%3Cpath d='M16 4.5V8' stroke-width='3.6'/%3E%3C/g%3E%3C/svg%3E">
 <style>
 :root {
   --bg: #0b0d14;
@@ -16,13 +16,14 @@
   --text: #eef0f7;
   --muted: #9aa0b4;
   --faint: rgba(255,255,255,.06);
-  --accent: #7c5cff;
-  --accent2: #00d4ff;
+  --accent: #2563ff;
+  --accent2: #1fb6ff;
   --ok: #2fd59a;
   --warn: #ffb547;
   --err: #ff5d73;
   --radius: 20px;
   --shadow: 0 20px 60px -20px rgba(0,0,0,.6);
+  --trail: #5cc8ff;  /* the lines above the o in the logo */
   --grad: linear-gradient(135deg, var(--accent), var(--accent2));
 }
 @media (prefers-color-scheme: light) {
@@ -32,6 +33,7 @@
     --card: rgba(255,255,255,.8);
     --card-border: rgba(20,25,60,.08);
     --text: #141826;
+    --trail: #4b8dff;
     --muted: #5d6479;
     --faint: rgba(20,25,60,.05);
     --shadow: 0 20px 50px -25px rgba(40,45,90,.35);
@@ -44,8 +46,8 @@ body {
   font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   color: var(--text);
   background:
-    radial-gradient(900px 500px at 10% -10%, rgba(124,92,255,.25), transparent 60%),
-    radial-gradient(800px 500px at 110% 10%, rgba(0,212,255,.18), transparent 60%),
+    radial-gradient(900px 500px at 10% -10%, rgba(37,99,255,.25), transparent 60%),
+    radial-gradient(800px 500px at 110% 10%, rgba(31,182,255,.18), transparent 60%),
     linear-gradient(var(--bg), var(--bg2));
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
@@ -58,7 +60,16 @@ button, input { font: inherit; color: inherit; }
 header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 22px; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 20px; letter-spacing: -.02em; }
 .brand .logo { width: 34px; height: 34px; border-radius: 10px; background: var(--grad); display: grid; place-items: center; box-shadow: 0 6px 20px -6px var(--accent); }
-.brand .logo svg { width: 20px; height: 20px; }
+.brand .logo svg { width: 24px; height: 24px; }
+.brand .word { height: 32px; margin: 3px 0 0 1px; }
+.word .trail { stroke: var(--trail); stroke-width: 4; }
+/* a file has arrived: the o drops out of the line */
+@media (prefers-reduced-motion: no-preference) {
+  .word.drop-o .o { animation: drop-o .9s cubic-bezier(.5,0,.8,.5); }
+  .word.drop-o .trail { animation: trail .9s; }
+}
+@keyframes drop-o { 0%, 25% { transform: translateY(-14px); } 60% { transform: none; animation-timing-function: ease-out; } 75% { transform: translateY(-5px); animation-timing-function: ease-in; } 90%, 100% { transform: none; } }
+@keyframes trail { 0%, 45% { opacity: 0; } 65%, 100% { opacity: 1; } }
 .brand small { font-weight: 500; color: var(--muted); font-size: 12px; margin-left: 2px; }
 
 .pill { display: inline-flex; align-items: center; gap: 8px; padding: 7px 13px; border-radius: 999px; background: var(--card); border: 1px solid var(--card-border); font-size: 13px; color: var(--muted); white-space: nowrap; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
@@ -95,14 +106,14 @@ dialog::backdrop { background: rgba(0,0,0,.55); backdrop-filter: blur(4px); -web
 dialog h2 { margin: 0 0 4px; font-size: 17px; }
 dialog p { margin: 0 0 16px; color: var(--muted); font-size: 13.5px; }
 dialog input { width: 100%; padding: 12px 14px; border-radius: 12px; background: var(--faint); border: 1px solid var(--card-border); outline: none; text-transform: uppercase; letter-spacing: .08em; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-dialog input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(124,92,255,.25); }
+dialog input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37,99,255,.25); }
 dialog .err { min-height: 1.5em; margin: 6px 0 10px; color: var(--err); font-size: 13px; }
 dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
 .divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; margin: 20px 0 14px; text-transform: uppercase; letter-spacing: .08em; }
 .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--card-border); }
 form.join { display: flex; gap: 8px; }
 form.join input { flex: 1; min-width: 0; padding: 12px 14px; border-radius: 12px; background: var(--faint); border: 1px solid var(--card-border); outline: none; text-transform: uppercase; letter-spacing: .15em; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-form.join input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(124,92,255,.25); }
+form.join input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37,99,255,.25); }
 
 .btn { appearance: none; border: 0; cursor: pointer; border-radius: 12px; padding: 11px 16px; font-weight: 600; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: transform .08s, filter .15s, background .15s; white-space: nowrap; }
 .btn:active { transform: scale(.97); }
@@ -147,7 +158,7 @@ body.connected .connected-info { display: flex; }
 
 /* Transfer card */
 .drop { display: block; position: relative; border: 2px dashed var(--card-border); border-radius: 16px; padding: 34px 18px; text-align: center; cursor: pointer; transition: border-color .2s, background .2s, transform .2s; }
-.drop:hover, .drop.over { border-color: var(--accent); background: rgba(124,92,255,.07); }
+.drop:hover, .drop.over { border-color: var(--accent); background: rgba(37,99,255,.07); }
 .drop.over { transform: scale(1.01); }
 .drop .big { width: 56px; height: 56px; margin: 0 auto 12px; border-radius: 16px; background: var(--grad); display: grid; place-items: center; box-shadow: 0 10px 28px -10px var(--accent); }
 .drop .big svg { width: 28px; height: 28px; }
@@ -163,7 +174,7 @@ body:not(.cansend) .locked { display: block; }
 .empty { color: var(--muted); font-size: 13.5px; padding: 14px; text-align: center; border-radius: 14px; background: var(--faint); }
 
 .item { display: grid; grid-template-columns: 42px minmax(0,1fr) auto; gap: 12px; align-items: center; padding: 12px; border-radius: 14px; background: var(--faint); border: 1px solid transparent; animation: pop .25s ease-out; }
-.item.incoming.offered { border-color: rgba(124,92,255,.5); background: rgba(124,92,255,.09); }
+.item.incoming.offered { border-color: rgba(37,99,255,.5); background: rgba(37,99,255,.09); }
 @keyframes pop { from { transform: translateY(6px); opacity: 0; } to { transform: none; opacity: 1; } }
 .ficon { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; font-size: 10.5px; font-weight: 700; letter-spacing: .03em; color: #fff; background: linear-gradient(135deg, #5b6382, #3a4058); text-transform: uppercase; overflow: hidden; }
 .meta { min-width: 0; }
@@ -198,8 +209,15 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
 <div class="wrap">
   <header>
     <div class="brand">
-      <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9h14l-4-4M19 15H5l4 4"/></svg></div>
-      ezxfer <small>v{{VERSION}}</small>
+      <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-linecap="round"><circle cx="12" cy="15.5" r="5" stroke-width="3"/><path d="M12 2.8V7M7.8 5.5v2M16.2 5.5v2" stroke-width="2.2"/></svg></div>
+      <!-- "plopp", drawn: the o has fallen out of the line (see plopp()) -->
+      <svg class="word" id="word" viewBox="0 0 126 58" fill="none" stroke="currentColor" stroke-width="5.6" stroke-linecap="round" role="img" aria-label="Plopp">
+        <defs><linearGradient id="wordFill" x1="0" y1="0" x2="1" y2="1"><stop stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent2)"/></linearGradient></defs>
+        <circle cx="14" cy="30" r="10"/><path d="M4 30v24M33 7v33"/>
+        <path class="trail" d="M52 13.5V24M46 20.5V26M58 20.5V26"/><circle class="o" cx="52" cy="44" r="10" stroke="url(#wordFill)"/>
+        <circle cx="81" cy="30" r="10"/><path d="M71 30v24"/><circle cx="110" cy="30" r="10"/><path d="M100 30v24"/>
+      </svg>
+      <small>v{{VERSION}}</small>
     </div>
     <div id="pill" class="pill wait"><span class="dot"></span><span id="pillText">Starting…</span></div>
   </header>
@@ -279,7 +297,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   </form>
 </dialog>
 
-<!-- All addresses are relative to the page, so it also works under a path (https://host/ezxfer/). -->
+<!-- All addresses are relative to the page, so it also works under a path (https://host/plopp/). -->
 <script src="e2e.js"></script>
 <script src="qr.js"></script>
 <script src="check.js"></script>
@@ -322,19 +340,19 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   let clientId = (() => {
     const fresh = randomHex(12);
     try {
-      const kept = sessionStorage.getItem('ezxfer-client');
+      const kept = sessionStorage.getItem('plopp-client');
       if (kept && /^[0-9a-f]{24}$/.test(kept)) return kept;
-      sessionStorage.setItem('ezxfer-client', fresh);
+      sessionStorage.setItem('plopp-client', fresh);
     } catch (_) {}
     return fresh;
   })();
   // A closed group only lets its own devices in. So that closing the tab and opening
   // the link again doesn't lock anyone out, the browser remembers which device it was.
   function rememberMember() {
-    if (inGroup()) try { localStorage.setItem('ezxfer-member', JSON.stringify({ session, clientId })); } catch (_) {}
+    if (inGroup()) try { localStorage.setItem('plopp-member', JSON.stringify({ session, clientId })); } catch (_) {}
   }
   function wasMember(code) {  // our client id in that group, if it isn't the one we have
-    try { const m = JSON.parse(localStorage.getItem('ezxfer-member')); if (m.session === code && m.clientId !== clientId) return m.clientId; } catch (_) {}
+    try { const m = JSON.parse(localStorage.getItem('plopp-member')); if (m.session === code && m.clientId !== clientId) return m.clientId; } catch (_) {}
     return null;
   }
   const instanceId = randomHex(8); // this page load; tells the other side when we reloaded
@@ -402,7 +420,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     return 'Device';
   }
   let chosenName = '';  // in groups people can name their device; for two devices its type is enough
-  try { chosenName = localStorage.getItem('ezxfer-name') || ''; } catch (_) {}
+  try { chosenName = localStorage.getItem('plopp-name') || ''; } catch (_) {}
   const myName = () => (inGroup() && chosenName) || deviceName();
   function toast(msg, isErr) {
     const t = el('div', 'toast' + (isErr ? ' err' : ''), msg);
@@ -560,7 +578,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
           // own). Load the current page so both devices speak the same protocol;
           // the session code in the URL brings us straight back.
           let tried = '';
-          try { tried = sessionStorage.getItem('ezxfer-reload-for') || ''; sessionStorage.setItem('ezxfer-reload-for', m.build); } catch (_) {}
+          try { tried = sessionStorage.getItem('plopp-reload-for') || ''; sessionStorage.setItem('plopp-reload-for', m.build); } catch (_) {}
           if (tried !== m.build) {
             intentionalClose = true;
             history.replaceState(null, '', '?s=' + m.session);
@@ -607,7 +625,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
         const before = (m.code === 'closed' || m.code === 'full') && wasMember(requested);
         if (before) {  // we were in this group, in another tab: go back in as that device
           clientId = before;
-          try { sessionStorage.setItem('ezxfer-client', clientId); } catch (_) {}
+          try { sessionStorage.setItem('plopp-client', clientId); } catch (_) {}
           connect(requested);
           break;
         }
@@ -773,14 +791,14 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   // The session's key, kept per session code so a reloaded page still has it.
   // `own`: made here, so this device shows it rather than asks for it.
   function loadKey(code) {
-    try { const k = JSON.parse(sessionStorage.getItem('ezxfer-key:' + code)); if (E2E.normalizeKey(k.key)) return k; } catch (_) {}
+    try { const k = JSON.parse(sessionStorage.getItem('plopp-key:' + code)); if (E2E.normalizeKey(k.key)) return k; } catch (_) {}
     return linkKey && code === initial ? { key: linkKey, own: false } : null;  // storage blocked
   }
   function setKey(key, own) {
     keyText = key; keyOwn = own;
     try {
-      if (key) sessionStorage.setItem('ezxfer-key:' + session, JSON.stringify({ key, own }));
-      else sessionStorage.removeItem('ezxfer-key:' + session);
+      if (key) sessionStorage.setItem('plopp-key:' + session, JSON.stringify({ key, own }));
+      else sessionStorage.removeItem('plopp-key:' + session);
     } catch (_) {}
     $('e2eToggle').checked = !!key;
     $('keyBox').hidden = !key;
@@ -867,7 +885,14 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   // Final states: done, declined, cancelled, failed (with t.error).
   // (a transfer that has ended stays as it ended)
   function endOut(t, state, error) { if (!OUT_ACTIVE.includes(t.state)) return; t.state = state; t.paused = false; t.error = error; render(t); kickPump(t.peer); }
-  function endIn(t, state, error) { if (!IN_ACTIVE.includes(t.state)) return; abortWriter(t); t.state = state; t.paused = false; t.error = error; render(t); }
+  function endIn(t, state, error) { if (!IN_ACTIVE.includes(t.state)) return; abortWriter(t); t.state = state; t.paused = false; t.error = error; render(t); if (state === 'done') plopp(); }
+
+  // A file has arrived: the o in the logo drops into place.
+  function plopp() {
+    $('word').classList.remove('drop-o');
+    $('word').getBoundingClientRect();  // restarts the animation if it's still running
+    $('word').classList.add('drop-o');
+  }
 
   // Transfers with p, or all of them.
   function failActive(reason, p) {
@@ -1106,10 +1131,10 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   // holds a lock per file; files nobody holds are left over from closed or
   // crashed pages and are deleted. The storage may be shared with other pages of
   // the same site, so only names exactly like ours count.
-  const keepWhileOpen = (name) => navigator.locks && navigator.locks.request('ezxfer:' + name, () => new Promise(() => {}));
+  const keepWhileOpen = (name) => navigator.locks && navigator.locks.request('plopp:' + name, () => new Promise(() => {}));
   if (OPFS && navigator.locks) Promise.all([navigator.storage.getDirectory(), navigator.locks.query()]).then(async ([dir, locks]) => {
     const held = new Set(locks.held.map((l) => l.name));
-    for await (const name of dir.keys()) if (/^rx-[0-9a-f]{16}$/.test(name) && !held.has('ezxfer:' + name)) dir.removeEntry(name).catch(() => {});
+    for await (const name of dir.keys()) if (/^rx-[0-9a-f]{16}$/.test(name) && !held.has('plopp:' + name)) dir.removeEntry(name).catch(() => {});
   }).catch(() => {});
 
   // The last resort: collect the file in memory. Every 64 MB the pieces become
@@ -1509,7 +1534,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   $('inviteBtn').addEventListener('click', () => { inviting = !document.body.classList.contains('invite'); showState(); });
   $('myName').addEventListener('change', (e) => {
     chosenName = e.target.value.trim().slice(0, 40);
-    try { localStorage.setItem('ezxfer-name', chosenName); } catch (_) {}
+    try { localStorage.setItem('plopp-name', chosenName); } catch (_) {}
     e.target.value = myName();
     readyPeers().forEach(sendInfo);
     showState();
@@ -1543,7 +1568,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   window.addEventListener('pageshow', wakeUp);
 
   // expose a tiny hook for automated tests
-  window.ezxfer = {
+  window.plopp = {
     get session() { return session; }, get url() { return joinUrl; }, get joinLink() { return joinLink; }, get connected() { return readyPeers().length > 0; },
     get resumes() { return resumes; }, get connections() { return connections; },
     get encrypted() { const r = readyPeers(); return r.length > 0 && r.every((p) => !!p.chan); }, get group() { return group; },
@@ -1563,7 +1588,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   const initial = (new URLSearchParams(location.search).get('s') || '').toUpperCase();
   // A join link with a key (#k=…): keep the key for that session (see loadKey).
   const linkKey = E2E.normalizeKey(new URLSearchParams(location.hash.slice(1)).get('k'));
-  if (initial && linkKey) try { sessionStorage.setItem('ezxfer-key:' + initial, JSON.stringify({ key: linkKey, own: false })); } catch (_) {}
+  if (initial && linkKey) try { sessionStorage.setItem('plopp-key:' + initial, JSON.stringify({ key: linkKey, own: false })); } catch (_) {}
   connect(initial || null);
 })();
 </script>

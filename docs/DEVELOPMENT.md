@@ -1,11 +1,11 @@
-# ezxfer — developer guide
+# Plopp — developer guide
 
 How the code fits together, and what to know before changing it. User-facing docs are in the [README](../README.md).
 
 ## Big picture
 
 ```
- browser A ──WebSocket──▶ ezxfer (C) ──WebSocket──▶ browser B
+ browser A ──WebSocket──▶ Plopp (C) ──WebSocket──▶ browser B
  (web/index.html)        sessions + relay         (web/index.html)
 ```
 
@@ -16,7 +16,7 @@ How the code fits together, and what to know before changing it. User-facing doc
 
 ## Build
 
-`make` turns the web files into C headers with `tools/embed.c` (`build/index_html.h`, `build/sw_js.h`, …), then compiles everything into `ezxfer`. OpenSSL is linked when `pkg-config` finds it; `TLS=0` or `TLS=1` overrides that. `src/tls.c` compiles to stubs without `-DEZX_TLS`.
+`make` turns the web files into C headers with `tools/embed.c` (`build/index_html.h`, `build/sw_js.h`, …), then compiles everything into `plopp`. OpenSSL is linked when `pkg-config` finds it; `TLS=0` or `TLS=1` overrides that. `src/tls.c` compiles to stubs without `-DPLOPP_TLS`.
 
 | File | Role |
 |---|---|
@@ -82,9 +82,9 @@ Members of a group are never locked out, as long as the session exists:
 - otherwise the request's `Host` header, if it looks like a host name (`plausible_host()`);
 - otherwise the machine's LAN address from `lan_address()`, which prefers 192.168/16, then 10/8, then 172.16/12. That also applies when the page was opened via `localhost`.
 
-**Running under a path.** A reverse proxy may serve ezxfer at `https://host/ezxfer/` and strip the prefix, so the server never sees it. The page therefore uses only addresses relative to itself (scripts, `ws`, `sw.js`, `dl/…`): never write one with a leading `/`. The service worker's scope is the path too.
+**Running under a path.** A reverse proxy may serve Plopp at `https://host/plopp/` and strip the prefix, so the server never sees it. The page therefore uses only addresses relative to itself (scripts, `ws`, `sw.js`, `dl/…`): never write one with a leading `/`. The service worker's scope is the path too.
 
-**Redirect page.** `--redirect-page FILE` writes a page that leads to ezxfer, once the port is open, and deletes it on a clean stop (SIGINT, SIGTERM or SIGHUP). `redirect.c` only replaces files that start with its marker comment, and only deletes the file if its content is exactly what it wrote. Without `--url`, a script keeps the host name the visitor used; the LAN address in the link is the fallback without scripts.
+**Redirect page.** `--redirect-page FILE` writes a page that leads to Plopp, once the port is open, and deletes it on a clean stop (SIGINT, SIGTERM or SIGHUP). `redirect.c` only replaces files that start with its marker comment, and only deletes the file if its content is exactly what it wrote. Without `--url`, a script keeps the host name the visitor used; the LAN address in the link is the fallback without scripts.
 
 **HTTPS.** HTTPS is enabled by `--cert` (a PEM certificate or chain, leaf first) and `--key`, which defaults to the certificate file. The server accepts TLS 1.2 or newer. A plain request on the TLS port gets a redirect.
 
@@ -92,7 +92,7 @@ For trying HTTPS by hand without mkcert, use a self-signed certificate:
 
 ```sh
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
-  -subj /CN=ezxfer -addext "subjectAltName=IP:192.168.1.20,DNS:localhost" \
+  -subj /CN=plopp -addext "subjectAltName=IP:192.168.1.20,DNS:localhost" \
   -keyout key.pem -out cert.pem
 ```
 
@@ -150,7 +150,7 @@ Optional, offered only on HTTPS pages (WebCrypto needs a secure context, and wit
 **Key.** 20 characters from a 32-symbol alphabet (100 bits), shown as `XXXXX-XXXXX-XXXXX-XXXXX`. The host's page makes it; it travels in the join link after `#k=` (browsers never send the fragment to a server), so the QR code is drawn by the page (`qr.js`), not the server. A device joining by typed code is asked to type it. Keys are kept in `sessionStorage` per session code, so reloads keep them.
 
 **Crypto** (`e2e.js`, unit-tested in `tests/test_crypto.mjs`, `make test-js`):
-- `E2E.channel(key, session, me, peer)` derives one AES-256-GCM key per direction with HKDF-SHA256 (salt `ezxfer e2e v1|<session>`, info `<from id>><to id>`). Non-extractable, kept in a closure. Separate directions mean a relay can't bounce a device's own boxes back to it.
+- `E2E.channel(key, session, me, peer)` derives one AES-256-GCM key per direction with HKDF-SHA256 (salt `plopp e2e v1|<session>`, info `<from id>><to id>`). Non-extractable, kept in a closure. Separate directions mean a relay can't bounce a device's own boxes back to it.
 - A box is `iv (12) | ciphertext | tag (16)`, with a random IV each time. The additional data is `msg` for messages and the 12-byte header for file chunks, which ties each chunk to its transfer and offset.
 - The key check is the sealed message `{"type":"key-check"}`.
 - `seal()` returns an `E2E.Sealed`, a type nothing else can create.
@@ -225,7 +225,8 @@ Writes are chained on `t.chain`; acks are sent after each write.
   - **End:** `change` or `cancel`, or focus returning after the picker took it away.
   - **Download prompts:** the page can't know whether one will appear, so `maybeChoosingSaveLocation()` withdraws the announcement after 3 s unless the page was left.
 - `updateWakeLock()` keeps the screen on while transfers are busy (or checking). The Wake Lock API needs a secure context; elsewhere, touch devices get a "keep this screen on" hint instead.
-- `window.ezxfer` exposes state (including `encrypted` and `rejected`) and fault injection (`dropConnection`, `freezeConnection`) **for the tests only**.
+- The logo is drawn as inline SVG, so it needs no font. `plopp()` lets its "o" drop when a file has arrived (not with reduced motion).
+- `window.plopp` exposes state (including `encrypted` and `rejected`) and fault injection (`dropConnection`, `freezeConnection`) **for the tests only**.
 
 ## Tests
 
@@ -302,7 +303,7 @@ Servers started by the tests run with `--quiet`. To debug the server, run it you
 - **Anything a reconnect might lose:** decide what `resumeWithPeer()` must replay, and make the receiving side idempotent: duplicate offers, cancels and dones must be ignored.
 - **Server changes:** keep `proto.c` free of I/O and unit-test it there. Run the integration suite against an ASan build too:
   ```sh
-  cc -fsanitize=address,undefined -DEZX_TLS -Ibuild src/*.c -lssl -lcrypto
+  cc -fsanitize=address,undefined -DPLOPP_TLS -Ibuild src/*.c -lssl -lcrypto
   ```
 - **New script:** add it to `SCRIPTS` in the `Makefile` and in `src/server.c`, and load it in `index.html`; it's then embedded, served and part of the build id.
-- **Version:** bump `EZX_VERSION` in `src/server.c`. The build id changes on its own whenever the page or a script changes.
+- **Version:** bump `PLOPP_VERSION` in `src/server.c`. The build id changes on its own whenever the page or a script changes.

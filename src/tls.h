@@ -1,10 +1,10 @@
-#ifndef EZX_TLS_H
-#define EZX_TLS_H
+#ifndef PLOPP_TLS_H
+#define PLOPP_TLS_H
 
 #include <stddef.h>
 
 /* Thin wrapper around OpenSSL so the server stays readable and the program
- * still builds without it (compile with -DEZX_TLS to enable). */
+ * still builds without it (compile with -DPLOPP_TLS to enable). */
 
 typedef struct tls_conn tls_conn;
 

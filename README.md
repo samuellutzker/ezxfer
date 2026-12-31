@@ -1,4 +1,4 @@
-# ezxfer
+# Plopp
 
 Send files between a computer and a phone, or any two devices, right from the browser. Open the page, scan the QR code, pick files. No app, no account, no cloud.
 
@@ -22,7 +22,7 @@ Send files between a computer and a phone, or any two devices, right from the br
 
 ```sh
 make
-./ezxfer
+./plopp
 ```
 
 Open `http://localhost:8080` on the computer and scan the QR code with your phone. The server also prints the address for other devices.
@@ -58,7 +58,7 @@ Options:
 ## HTTPS
 
 ```sh
-./ezxfer --cert cert.pem --key key.pem
+./plopp --cert cert.pem --key key.pem
 ```
 
 HTTPS encrypts transfers and lets phones stream large downloads to disk and keep the screen on. Plain `http://` requests to the same port are redirected.
@@ -71,10 +71,10 @@ mkcert -cert-file cert.pem -key-file key.pem 192.168.1.20 localhost
 
 ## With an existing web server
 
-If the machine already runs a web server, let it forward a path such as `/ezxfer/` to ezxfer. The site's own HTTPS then covers ezxfer too, and no extra port needs to be open:
+If the machine already runs a web server, let it forward a path such as `/plopp/` to Plopp. The site's own HTTPS then covers Plopp too, and no extra port needs to be open:
 
 ```sh
-./ezxfer --bind 127.0.0.1 --url https://your.host/ezxfer
+./plopp --bind 127.0.0.1 --url https://your.host/plopp
 ```
 
 `--url` is the address other devices use; the web server must strip the path when forwarding, as these do:
@@ -82,7 +82,7 @@ If the machine already runs a web server, let it forward a path such as `/ezxfer
 **nginx**, in the `server` block:
 
 ```nginx
-location /ezxfer/ {
+location /plopp/ {
     proxy_pass http://127.0.0.1:8080/;
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
@@ -93,8 +93,8 @@ location /ezxfer/ {
 **Caddy**, in the site block:
 
 ```
-redir /ezxfer /ezxfer/
-handle_path /ezxfer/* {
+redir /plopp /plopp/
+handle_path /plopp/* {
     reverse_proxy 127.0.0.1:8080
 }
 ```
@@ -102,21 +102,21 @@ handle_path /ezxfer/* {
 **Apache** 2.4.47 or newer, with `mod_proxy` and `mod_proxy_http`:
 
 ```apache
-RedirectMatch ^/ezxfer$ /ezxfer/
-ProxyPass "/ezxfer/" "http://127.0.0.1:8080/" upgrade=websocket
+RedirectMatch ^/plopp$ /plopp/
+ProxyPass "/plopp/" "http://127.0.0.1:8080/" upgrade=websocket
 ```
 
-A subdomain of its own works the same way, with `/` in place of `/ezxfer/`. Prefer one if the site also hosts pages you don't trust: pages on the same host name can access each other's data in the browser, including end-to-end encryption keys.
+A subdomain of its own works the same way, with `/` in place of `/plopp/`. Prefer one if the site also hosts pages you don't trust: pages on the same host name can access each other's data in the browser, including end-to-end encryption keys.
 
-**If you can't change the web server's configuration** but can write to its web root, ezxfer can put a redirect page there instead:
+**If you can't change the web server's configuration** but can write to its web root, Plopp can put a redirect page there instead:
 
 ```sh
-./ezxfer --redirect-page /var/www/html/ezxfer/index.html
+./plopp --redirect-page /var/www/html/plopp/index.html
 ```
 
-Opening `http://your.host/ezxfer/` then leads to ezxfer's own port on the same host name (or to `--url`, if given). The folder must exist. ezxfer deletes the page when it stops; one left behind by a crash is replaced at the next start. It never overwrites any other file.
+Opening `http://your.host/plopp/` then leads to Plopp's own port on the same host name (or to `--url`, if given). The folder must exist. Plopp deletes the page when it stops; one left behind by a crash is replaced at the next start. It never overwrites any other file.
 
-With a redirect, browsers connect to ezxfer directly, so its port must be reachable and HTTPS needs `--cert`. If the site uses HTTPS with HSTS, `--cert` is required: browsers then insist on HTTPS for every port of that host name.
+With a redirect, browsers connect to Plopp directly, so its port must be reachable and HTTPS needs `--cert`. If the site uses HTTPS with HSTS, `--cert` is required: browsers then insist on HTTPS for every port of that host name.
 
 ## End-to-end encryption
 
@@ -124,7 +124,7 @@ On HTTPS pages, tick **End-to-end encryption** before the other device connects.
 - **Scanning the QR code or opening the link** joins with the key; it's part of the link.
 - **Typing the session code** asks for the key shown under the QR code.
 
-The page itself is still served by ezxfer, so this protects against the relay and anything in between (e.g. a proxy), not against a modified server. In a group, all devices share the key.
+The page itself is still served by Plopp, so this protects against the relay and anything in between (e.g. a proxy), not against a modified server. In a group, all devices share the key.
 
 ## Group sessions
 

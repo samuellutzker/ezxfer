@@ -2,7 +2,7 @@
 
 #include <stdio.h>
 
-#ifdef EZX_TLS
+#ifdef PLOPP_TLS
 
 #include <openssl/err.h>
 #include <openssl/ssl.h>
@@ -150,7 +150,7 @@ void tls_cleanup(void)
     g_ctx = NULL;
 }
 
-#else /* !EZX_TLS */
+#else /* !PLOPP_TLS */
 
 struct tls_conn {
     int unused;

@@ -1,5 +1,5 @@
-#ifndef EZX_PROTO_H
-#define EZX_PROTO_H
+#ifndef PLOPP_PROTO_H
+#define PLOPP_PROTO_H
 
 #include <stddef.h>
 #include <stdint.h>

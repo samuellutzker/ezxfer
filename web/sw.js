@@ -1,4 +1,4 @@
-// ezxfer service worker: streams received files straight into the browser's
+// Plopp service worker: streams received files straight into the browser's
 // download manager so phones don't have to hold whole files in memory.
 //
 // The page registers a download (name, size, type) together with a

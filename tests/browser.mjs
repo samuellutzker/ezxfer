@@ -1,5 +1,5 @@
 // Shared by the browser test suites: the test browser, certificates, page mocks, helpers.
-// Reads the same command line: <suite>.mjs ./ezxfer [--tls]
+// Reads the same command line: <suite>.mjs ./plopp [--tls]
 import { spawn, execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createHash, randomBytes } from 'node:crypto';
@@ -29,15 +29,15 @@ const { chromium } = pw.mod;
 export const { devices } = pw.mod;
 export const jsqr = load('jsqr');
 
-export const BIN = path.resolve(process.argv[2] || './ezxfer');
+export const BIN = path.resolve(process.argv[2] || './plopp');
 export const TLS = process.argv.includes('--tls');
 export const SCHEME = TLS ? 'https' : 'http';
-export const OUT = process.env.E2E_OUT || fs.mkdtempSync(path.join(os.tmpdir(), 'ezxfer-e2e-'));
+export const OUT = process.env.E2E_OUT || fs.mkdtempSync(path.join(os.tmpdir(), 'plopp-e2e-'));
 export const certArgs = [];
 let spki = '';
 if (TLS) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ezxfer-e2e-cert-'));
-  execSync(`openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=ezxfer-e2e ` +
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plopp-e2e-cert-'));
+  execSync(`openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=plopp-e2e ` +
     `-keyout ${dir}/key.pem -out ${dir}/cert.pem`, { stdio: 'ignore' });
   certArgs.push('--cert', `${dir}/cert.pem`, '--key', `${dir}/key.pem`);
   // Make the browser trust this certificate, as a real setup would (e.g. mkcert):

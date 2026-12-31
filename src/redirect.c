@@ -9,7 +9,7 @@
 #include <unistd.h>
 
 /* Every page starts with this; a file that doesn't is not ours to touch. */
-#define MARKER "<!DOCTYPE html>\n<!-- ezxfer redirect page: written by ezxfer, " \
+#define MARKER "<!DOCTYPE html>\n<!-- Plopp redirect page: written by Plopp, " \
                "replaced and deleted without asking -->\n"
 
 static const char *g_path; /* set while our page exists */
@@ -64,8 +64,8 @@ int redirect_page_create(const char *path, const char *url, int keep_host, char 
     snprintf(g_page, sizeof g_page,
              MARKER "<meta charset=\"utf-8\">\n"
              "<meta name=\"viewport\" content=\"width=device-width\">\n"
-             "%s<title>ezxfer</title>\n"
-             "<p><a id=\"go\" href=\"%s\">Continue to ezxfer</a></p>\n%s",
+             "%s<title>Plopp</title>\n"
+             "<p><a id=\"go\" href=\"%s\">Continue to Plopp</a></p>\n%s",
              meta, href,
              keep_host ? "<script>\n"
                          "const go = document.getElementById('go');\n"
@@ -76,7 +76,7 @@ int redirect_page_create(const char *path, const char *url, int keep_host, char 
 
     if (read_file(path, old, sizeof old) == 0) {
         if (strcmp(old, MARKER) != 0) {
-            snprintf(err, errsz, "%s exists and is not an ezxfer redirect page; not overwriting it",
+            snprintf(err, errsz, "%s exists and is not a Plopp redirect page; not overwriting it",
                      path);
             return -1;
         }

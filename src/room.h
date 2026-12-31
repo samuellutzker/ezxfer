@@ -1,5 +1,5 @@
-#ifndef EZX_ROOM_H
-#define EZX_ROOM_H
+#ifndef PLOPP_ROOM_H
+#define PLOPP_ROOM_H
 
 #include <time.h>
 

@@ -1,4 +1,4 @@
-// ezxfer end-to-end encryption. All cryptography of the app is in this file.
+// Plopp end-to-end encryption. All cryptography of the app is in this file.
 //
 // With encryption on, the two browsers share a key the server never sees. It
 // travels in the QR code / link after "#" (browsers never send that part to a
@@ -103,7 +103,7 @@
     if (!me || !peer || me === peer) throw new Error('invalid device ids');
     const ikm = await subtle.importKey('raw', enc.encode(k), 'HKDF', false, ['deriveKey']);
     const derive = (from, to) => subtle.deriveKey(
-      { name: 'HKDF', hash: 'SHA-256', salt: enc.encode('ezxfer e2e v1|' + sessionCode), info: enc.encode(from + '>' + to) },
+      { name: 'HKDF', hash: 'SHA-256', salt: enc.encode('plopp e2e v1|' + sessionCode), info: enc.encode(from + '>' + to) },
       ikm, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
     const [tx, rx] = await Promise.all([derive(me, peer), derive(peer, me)]);
     const sealMessage = (obj) => seal(tx, enc.encode(JSON.stringify(obj)), AAD_MESSAGE);

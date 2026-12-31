@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Black-box integration tests for the ezxfer server (Python stdlib only).
+"""Black-box integration tests for the Plopp server (Python stdlib only).
 
-Usage: python3 tests/test_integration.py ./ezxfer [--tls]
+Usage: python3 tests/test_integration.py ./plopp [--tls]
 
 With --tls every test runs over HTTPS/WSS against a freshly generated
 self-signed certificate (verified by the client), plus TLS-specific tests.
@@ -22,16 +22,16 @@ import tempfile
 import threading
 import time
 
-BIN = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "./ezxfer")
+BIN = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "./plopp")
 TLS = "--tls" in sys.argv[2:]
 SCHEME = "https" if TLS else "http"
-CERT_DIR = tempfile.mkdtemp(prefix="ezxfer-cert-")
+CERT_DIR = tempfile.mkdtemp(prefix="plopp-cert-")
 CERT, KEY = os.path.join(CERT_DIR, "cert.pem"), os.path.join(CERT_DIR, "key.pem")
 PASSED = []
 SESSION_TIMEOUT = 2  # seconds an empty session is kept in the main test server
 
 
-def make_cert(cert, key, cn="ezxfer-test"):
+def make_cert(cert, key, cn="plopp-test"):
     subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
                     "-nodes", "-days", "2", "-subj", f"/CN={cn}",
                     "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost",
@@ -284,7 +284,7 @@ def http_index(srv):
     st, h, body = get(srv.port, "/")
     assert st == 200 and h["content-type"].startswith("text/html")
     assert int(h["content-length"]) == len(body)
-    assert b"<title>ezxfer</title>" in body and b"{{VERSION}}" not in body and b"v1.4.0" in body
+    assert b"<title>Plopp</title>" in body and b"{{VERSION}}" not in body and b"v1.4.0" in body
     assert get(srv.port, "/index.html")[0] == 200
 
 
@@ -885,11 +885,11 @@ def test_options():
         a.close()
     finally:
         srv.stop()
-    srv = Server("--url", "https://example.com/tools/ezxfer/")  # under a path, behind a proxy
+    srv = Server("--url", "https://example.com/tools/plopp/")  # under a path, behind a proxy
     try:
         a = WS(srv.port)
         h = a.recv_json()
-        assert h["url"] == f"https://example.com/tools/ezxfer/?s={h['session']}", h
+        assert h["url"] == f"https://example.com/tools/plopp/?s={h['session']}", h
         a.close()
     finally:
         srv.stop()
@@ -991,7 +991,7 @@ def test_max_devices():
 
 
 def test_redirect_page():
-    root = tempfile.mkdtemp(prefix="ezxfer-webroot-")
+    root = tempfile.mkdtemp(prefix="plopp-webroot-")
     page = os.path.join(root, "index.html")
 
     def read():

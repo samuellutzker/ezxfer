@@ -1,5 +1,5 @@
 // The page in other browser engines, paired with Chromium as the other device:
-//   node tests/engines.mjs ./ezxfer firefox|webkit|safari [--tls]
+//   node tests/engines.mjs ./plopp firefox|webkit|safari [--tls]
 // Playwright's own Firefox and WebKit are patched builds that need a download, so this
 // drives installed browsers through WebDriver:
 //   firefox  needs firefox and geckodriver (macOS: brew install geckodriver)
@@ -15,7 +15,7 @@ import path from 'node:path';
 import { BIN, SCHEME, TLS, assert, browser, certArgs, errors, freePort, mockSavePicker, ok, passed, row, sha, watch } from './browser.mjs';
 
 const ENGINE = process.argv[3];
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ezxfer-engine-'));
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'plopp-engine-'));
 const downloads = path.join(home, 'home');  // MiniBrowser saves to the home directory
 fs.mkdirSync(downloads);
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
@@ -37,7 +37,7 @@ const DRIVERS = {
   safari: { cmd: 'safaridriver', args: (port) => ['-p', port], caps: () => ({ browserName: 'safari' }), noDisk: true },
 };
 const driver = DRIVERS[ENGINE];
-if (!driver) { console.log('usage: engines.mjs ./ezxfer firefox|webkit|safari [--tls]'); process.exit(2); }
+if (!driver) { console.log('usage: engines.mjs ./plopp firefox|webkit|safari [--tls]'); process.exit(2); }
 if (ENGINE === 'safari' && TLS) { console.log('Safari does not accept self-signed certificates in tests - skipping --tls'); await browser.close(); process.exit(0); }
 
 const SAVED = driver.noDisk ? 'verified by the page' : 'identical on disk';
@@ -79,7 +79,7 @@ async function open(url, ua) {
     wait: (js, ms) => until(js, () => page.run('return ' + js), ms),
   };
   await page.goto(url);
-  await page.wait('!!(window.ezxfer && window.ezxfer.session)');
+  await page.wait('!!(window.plopp && window.plopp.session)');
   return page;
 }
 
@@ -96,13 +96,13 @@ async function chromium(url = BASE) {
   const page = await ctx.newPage();
   watch(page, 'chromium');
   await page.goto(url);
-  await page.waitForFunction(() => window.ezxfer && window.ezxfer.session);
+  await page.waitForFunction(() => window.plopp && window.plopp.session);
   return page;
 }
-const peers = (page, n) => page.waitForFunction((k) => window.ezxfer.peers().filter((p) => p.ready).length === k, n);
-const enginePeers = (page, n) => page.wait(`window.ezxfer.peers().filter((p) => p.ready).length === ${n}`);
-const linkTo = (page, base = BASE) => page.evaluate(() => window.ezxfer.joinLink).then((l) => l.replace(/^https?:\/\/[^/]+\//, base));
-const transfer = (name) => `(window.ezxfer.transfers().find((t) => t.name === '${name}') || {})`;
+const peers = (page, n) => page.waitForFunction((k) => window.plopp.peers().filter((p) => p.ready).length === k, n);
+const enginePeers = (page, n) => page.wait(`window.plopp.peers().filter((p) => p.ready).length === ${n}`);
+const linkTo = (page, base = BASE) => page.evaluate(() => window.plopp.joinLink).then((l) => l.replace(/^https?:\/\/[^/]+\//, base));
+const transfer = (name) => `(window.plopp.transfers().find((t) => t.name === '${name}') || {})`;
 
 // Chromium sends, the engine receives. The file must be on disk, byte for byte.
 async function receive(from, page, name, data, { drop, via }) {
@@ -111,7 +111,7 @@ async function receive(from, page, name, data, { drop, via }) {
   await page.click('#inList .item button.primary');
   if (drop) {
     await page.wait(`${transfer(name)}.bytes > 1e6`);
-    await page.run('window.ezxfer.dropConnection(true)');
+    await page.run('window.plopp.dropConnection(true)');
   }
   await page.wait(`${transfer(name)}.state === 'done'`, 60000);
   const used = await page.run(`return ${transfer(name)}.via`);
@@ -153,7 +153,7 @@ async function chooseMade(page, name, data) {
     i.dispatchEvent(new Event('change', { bubbles: true }));`, name);
 }
 // What both pages show, for failures that can't be watched.
-const SHOWN = `return JSON.stringify({ transfers: window.ezxfer.transfers(), connections: window.ezxfer.connections,
+const SHOWN = `return JSON.stringify({ transfers: window.plopp.transfers(), connections: window.plopp.connections,
   pill: document.getElementById('pillText').textContent, hidden: document.hidden,
   rows: [...document.querySelectorAll('.item')].map((r) => r.textContent.replace(/\\s+/g, ' ').trim()),
   toasts: [...document.querySelectorAll('.toast')].map((t) => t.textContent) }, null, 1)`;
@@ -166,8 +166,8 @@ async function send(page, to, name, data, drop) {
   else await chooseMade(page, name, data);
   await row(to, 'inList', name).getByRole('button', { name: 'Accept' }).click();
   if (drop) {
-    await to.waitForFunction((n) => window.ezxfer.transfers().find((t) => t.name === n).bytes > 1e6, name);
-    await page.run('window.ezxfer.dropConnection(true)');
+    await to.waitForFunction((n) => window.plopp.transfers().find((t) => t.name === n).bytes > 1e6, name);
+    await page.run('window.plopp.dropConnection(true)');
   }
   await to.waitForFunction((n) => window.__saved[n], name, { timeout: 60000 });
   assert((await to.evaluate((n) => window.__saved[n].sha, name)) === sha(data), `${name} arrived intact`);
@@ -192,28 +192,28 @@ try {
   ok('empty files');
 
   // reload: the same device again
-  const before = await X.run('return window.ezxfer.session');
+  const before = await X.run('return window.plopp.session');
   await X.run('location.reload()');
   await sleep(500);
-  await X.wait('!!(window.ezxfer && window.ezxfer.session)');
+  await X.wait('!!(window.plopp && window.plopp.session)');
   await peers(A, 1); await enginePeers(X, 1);
-  assert((await X.run('return window.ezxfer.session')) === before, 'same session');
+  assert((await X.run('return window.plopp.session')) === before, 'same session');
   await send(X, A, 'after-reload.bin', small);
   ok('a reload returns to the session');
 
   // ---------- group; a closed tab is told apart from a lost connection ----------
   await A.check('#groupToggle');
-  await X.wait("window.ezxfer.group === 'open'");
+  await X.wait("window.plopp.group === 'open'");
   await X.run("const n = document.getElementById('myName'); n.value = 'Xavier'; n.dispatchEvent(new Event('change', { bubbles: true }));");
-  await A.waitForFunction(() => window.ezxfer.peers()[0].name === 'Xavier');
+  await A.waitForFunction(() => window.plopp.peers()[0].name === 'Xavier');
   const B = await chromium(await linkTo(A));
   await peers(A, 2); await enginePeers(X, 2);
   await send(X, B, 'to-all.bin', small);
   await A.uncheck('#groupToggle');
-  await X.wait("window.ezxfer.group === 'closed'");
+  await X.wait("window.plopp.group === 'closed'");
   await X.closeTab();
   const t0 = Date.now();
-  await A.waitForFunction(() => window.ezxfer.group === 'pair', null, { timeout: 30000 });
+  await A.waitForFunction(() => window.plopp.group === 'pair', null, { timeout: 30000 });
   ok('group: name, sending to several; closing the tab counts as leaving', `(after ${Math.round((Date.now() - t0) / 1000)} s)`);
   await X.quit();
   await A.context().close(); await B.context().close();
@@ -222,9 +222,9 @@ try {
   if (TLS) {
     A = await chromium();
     await A.check('#e2eToggle');
-    await A.waitForFunction(() => /#k=/.test(window.ezxfer.joinLink));
+    await A.waitForFunction(() => /#k=/.test(window.plopp.joinLink));
     X = await open(await linkTo(A));
-    await X.wait('window.ezxfer.encrypted');
+    await X.wait('window.plopp.encrypted');
     await receive(A, X, 'secret-in.bin', big, { drop: true, via: STREAM });
     await send(X, A, 'secret-out.bin', big, true);
     ok('end-to-end encrypted, both ways, with dropped connections');

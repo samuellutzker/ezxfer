@@ -1,5 +1,5 @@
 {
-  "name": "ezxfer-tests",
+  "name": "plopp-tests",
   "private": true,
   "description": "Test-only dependencies for the end-to-end browser tests",
   "type": "module",

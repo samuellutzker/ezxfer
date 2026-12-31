@@ -1,5 +1,5 @@
-#ifndef EZX_SERVER_H
-#define EZX_SERVER_H
+#ifndef PLOPP_SERVER_H
+#define PLOPP_SERVER_H
 
 typedef struct {
     const char *bind_addr; /* e.g. "0.0.0.0" */

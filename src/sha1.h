@@ -1,5 +1,5 @@
-#ifndef EZX_SHA1_H
-#define EZX_SHA1_H
+#ifndef PLOPP_SHA1_H
+#define PLOPP_SHA1_H
 
 #include <stddef.h>
 #include <stdint.h>
