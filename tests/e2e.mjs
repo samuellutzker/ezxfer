@@ -78,6 +78,13 @@ try {
   assert(cols === 2 && phoneCols === 1, `desktop 2 columns, phone 1 (${cols}/${phoneCols})`);
   ok('responsive layout (desktop 2 cols, phone 1 col, no overflow)');
 
+  // counts the sounds played on each page
+  for (const page of [A, B]) await page.evaluate(() => {
+    const start = OscillatorNode.prototype.start; window.__sounds = 0;
+    OscillatorNode.prototype.start = function (...a) { window.__sounds++; return start.apply(this, a); };
+  });
+  const sounds = (page) => page.evaluate(() => window.__sounds);
+
   // ---------- desktop -> phone: offer appears, transfer starts on accept ----------
   const big = randomBytes(9 * 1024 * 1024 + 12345);
   await A.setInputFiles('#fileInput', [
@@ -111,6 +118,11 @@ try {
   assert((await drops(B)) === 'none', 'logo stays still with reduced motion');
   await B.emulateMedia({ reducedMotion: null });
   ok('the logo announces a received file, but not with reduced motion');
+  assert((await sounds(B)) === 1 && (await sounds(A)) === 0, 'one sound, on the receiving device only');
+  await B.locator('#soundBtn').click();  // off, for the next file
+  const later = await phoneCtx.newPage(); await later.goto(new URL(B.url()).origin);
+  assert((await later.getAttribute('#soundBtn', 'aria-pressed')) === 'false', 'the choice is remembered');
+  await later.close();
 
   // A file of many GB that could only be kept in memory: warned about before accepting.
   await B.evaluate(() => window.__sock.onmessage({ data: window.plopp.peers()[0].slot + JSON.stringify({ type: 'offer', id: 4711, name: 'huge.mov', size: 9.2e9, mime: 'video/quicktime' }) }));
@@ -139,6 +151,11 @@ try {
   assert(fs.readFileSync(await dl0.path()).length === 0, 'empty file');
   await row(A, 'outList', 'empty.txt').locator('.st-done').waitFor();
   ok('empty file transfer');
+  await row(B, 'inList', 'empty.txt').locator('.st-done').waitFor();
+  assert((await sounds(B)) === 1, 'silent when switched off');
+  await B.locator('#soundBtn').click();
+  assert((await B.getAttribute('#soundBtn', 'aria-pressed')) === 'true', 'sound back on');
+  ok('a received file makes a sound, unless switched off');
 
   // ---------- phone -> desktop with the save-file picker ----------
   const photo = randomBytes(3 * 1024 * 1024 + 7);

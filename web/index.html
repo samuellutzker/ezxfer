@@ -124,7 +124,9 @@ form.join input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(
 .btn.small { padding: 7px 11px; font-size: 13px; border-radius: 10px; }
 .btn.danger { color: var(--err); }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
-.iconbtn { width: 34px; height: 34px; padding: 0; border-radius: 10px; }
+.iconbtn { width: 34px; height: 34px; padding: 0; border-radius: 10px; flex: none; }
+#soundBtn { margin-left: auto; color: var(--muted); }
+#soundBtn[aria-pressed="true"] .off, #soundBtn[aria-pressed="false"] .on { display: none; }
 
 /* Connected state: the connect card shrinks to a compact summary */
 .connected-info { display: none; align-items: center; gap: 14px; }
@@ -200,6 +202,7 @@ body:not(.cansend) .locked { display: block; }
   .actions .btn { flex: 1; }
   .code { font-size: 22px; }
 }
+@media (max-width: 350px) { .brand .logo { display: none; } }
 
 .toasts { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 50; width: min(92vw, 420px); pointer-events: none; }
 .toast { pointer-events: auto; background: rgba(20,22,34,.92); color: #fff; padding: 12px 16px; border-radius: 14px; font-size: 14px; box-shadow: 0 12px 30px -10px rgba(0,0,0,.5); border: 1px solid rgba(255,255,255,.08); animation: pop .25s ease-out; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
@@ -222,6 +225,9 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
       </svg>
       <small>v{{VERSION}}</small>
     </div>
+    <button class="btn ghost iconbtn" id="soundBtn" aria-pressed="true" title="Sound when a file arrives" aria-label="Sound when a file arrives">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path class="on" d="M15.5 9a4.5 4.5 0 0 1 0 6M18.5 6a9 9 0 0 1 0 12"/><path class="off" d="m16 9.5 5 5M21 9.5l-5 5"/></svg>
+    </button>
     <div id="pill" class="pill wait"><span class="dot"></span><span id="pillText">Starting…</span></div>
   </header>
 
@@ -888,13 +894,38 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   // Final states: done, declined, cancelled, failed (with t.error).
   // (a transfer that has ended stays as it ended)
   function endOut(t, state, error) { if (!OUT_ACTIVE.includes(t.state)) return; t.state = state; t.paused = false; t.error = error; render(t); kickPump(t.peer); }
-  function endIn(t, state, error) { if (!IN_ACTIVE.includes(t.state)) return; abortWriter(t); t.state = state; t.paused = false; t.error = error; render(t); if (state === 'done') dropO(); }
+  function endIn(t, state, error) { if (!IN_ACTIVE.includes(t.state)) return; abortWriter(t); t.state = state; t.paused = false; t.error = error; render(t); if (state === 'done') { dropO(); playPlopp(); } }
 
   // A file has arrived: the o in the logo drops into place.
   function dropO() {
     $('word').classList.remove('drop-o');
     $('word').getBoundingClientRect();  // restarts the animation if it's still running
     $('word').classList.add('drop-o');
+  }
+
+  // ...with a short "plopp", a sine tone gliding up, as it lands.
+  let soundOn = true, audio = null, lastPlopp = -Infinity;
+  try { soundOn = localStorage.getItem('plopp-sound') !== 'off'; } catch (_) {}
+  // Browsers allow sound only once the user has clicked or typed on the page.
+  function unlockSound() {
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (!soundOn || !Audio) return;
+    if (!audio) audio = new Audio();
+    if (audio.state !== 'running') audio.resume().catch(() => {});
+  }
+  function playPlopp() {
+    // files arriving close together make one sound
+    if (!soundOn || !audio || audio.state !== 'running' || performance.now() - lastPlopp < 1000) return;
+    lastPlopp = performance.now();
+    const still = document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const tone = audio.createOscillator(), volume = audio.createGain(), at = audio.currentTime + (still ? 0 : .52);
+    tone.frequency.setValueAtTime(480, at);
+    tone.frequency.exponentialRampToValueAtTime(1250, at + .07);
+    volume.gain.setValueAtTime(.0001, at);
+    volume.gain.exponentialRampToValueAtTime(.16, at + .006);
+    volume.gain.exponentialRampToValueAtTime(.0001, at + .13);
+    tone.connect(volume).connect(audio.destination);
+    tone.start(at); tone.stop(at + .14);
   }
 
   // Transfers with p, or all of them.
@@ -1510,6 +1541,15 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
     if (files.length) offerFiles(files);
   });
   $('acceptAll').addEventListener('click', () => { for (const t of incoming.values()) if (t.state === 'offered') acceptIncoming(t); });
+  for (const type of ['click', 'keydown']) document.addEventListener(type, unlockSound, true);
+  document.addEventListener('visibilitychange', () => { if (audio && !document.hidden) unlockSound(); });  // iOS pauses it in the background
+  $('soundBtn').setAttribute('aria-pressed', soundOn);
+  $('soundBtn').addEventListener('click', () => {
+    soundOn = !soundOn;
+    $('soundBtn').setAttribute('aria-pressed', soundOn);
+    try { localStorage.setItem('plopp-sound', soundOn ? 'on' : 'off'); } catch (_) {}
+    unlockSound();
+  });
   $('copyBtn').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(joinLink); toast('Link copied'); }
     catch (_) {  // no clipboard API (plain HTTP): the old way, else show it to copy by hand

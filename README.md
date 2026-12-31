@@ -11,6 +11,7 @@ Send files between a computer and a phone, or any two devices, right from the br
 - **Pair by QR code** or by typing a 6-character session code.
 - **Both directions:** each device can send. Files show up on the other side with Accept / Decline.
 - **Groups:** optionally up to 10 devices in one session (or more, see `--max-devices`), each sending to everyone or to chosen devices.
+- **A small "plopp"** tells you a file has arrived. The speaker button turns it off.
 - **Large files:** data streams straight through and is never stored on the server.
 - **Checked:** every file is checksummed on both sides and read back where possible; damage shows as an error, never as a received file.
 - **Robust on phones:** transfers resume after a dropped connection, and with HTTPS the screen stays on while transferring.
