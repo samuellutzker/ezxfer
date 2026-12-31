@@ -40,8 +40,8 @@ th, td { text-align: right; padding: 7px 4px; border-bottom: 1px solid #8883; } 
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
-const MB = 1024 * 1024, SECONDS = 6, RELAY_CHUNK = MB, MAX_WINDOW = 16 * MB;
-const DIRECT_CHUNKS = [64 * 1024, 256 * 1024];  // which message size works best is part of the question
+const MB = 1024 * 1024, SECONDS = 6, ROUNDS = 2, RELAY_CHUNK = MB, MAX_WINDOW = 16 * MB;
+const DIRECT_CHUNK = 256 * 1024;  // was faster than 64 KB in most tests
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const status = (text) => { $('status').textContent = text; };
 
@@ -113,17 +113,19 @@ async function push(route, chunk) {
 function onData(route, size) {
   if (!rx) return;
   const now = performance.now();
-  if (!rx.bytes) { rx.first = now; rx.skipped = size; }  // the clock starts once the first chunk is there
   rx.bytes += size; rx.last = now;
+  if (rx.first === null) rx.first = now;
+  // the first second doesn't count: connections start slowly
+  if (rx.start === null && now - rx.first >= 1000) { rx.start = now; rx.skipped = rx.bytes; }
   if (rx.bytes - rx.acked >= MB) { rx.acked = rx.bytes; route.send(JSON.stringify({ t: 'ack', n: rx.bytes })); }
 }
 
 function onText(route, text) {
   const m = JSON.parse(text);
-  if (m.t === 'begin') rx = { bytes: 0, acked: 0, skipped: 0, first: 0, last: 0 };
+  if (m.t === 'begin') rx = { bytes: 0, acked: 0, skipped: 0, first: null, start: null, last: 0 };
   else if (m.t === 'ack') { acked = m.n; if (onAck) { const f = onAck; onAck = null; f(); } }
   else if (m.t === 'end') {
-    const s = (rx.last - rx.first) / 1000;
+    const s = rx.start === null ? 0 : (rx.last - rx.start) / 1000;
     route.send(JSON.stringify({ t: 'result', bytes: rx.bytes, speed: s > 0 ? (rx.bytes - rx.skipped) / s : 0 }));
     rx = null;
   } else if (m.t === 'device') { peerDevice = m.name; }
@@ -208,26 +210,31 @@ async function run() {
     try {
       const ms = await openDirect(stun), info = await routeInfo();
       report.info.push(`Direct: ${info.kind}, set up in ${ms} ms` + (info.rtt !== undefined ? `, delay ${Math.round(info.rtt * 1000)} ms` : ''));
-      const limit = pc.sctp && pc.sctp.maxMessageSize || 65536;
-      for (const c of DIRECT_CHUNKS) if (c <= limit) routes.push([`Direct, ${c / 1024} KB`, direct, c]);
+      routes.push(['Direct', direct, Math.min(DIRECT_CHUNK, pc.sctp && pc.sctp.maxMessageSize || 65536)]);
     } catch (e) { report.info.push('Direct: ' + e.message); }
-    for (const [name, route, chunk] of routes) {
-      const row = { name }; report.rows.push(row);
-      for (const way of ['Sending', 'Receiving']) {
-        tell(`${name}: ${way === 'Sending' ? device : peerDevice} is sending…`);
+    report.rows = routes.map(([name]) => ({ name, up: [], down: [] }));
+    // twice, the second time in reverse order, so chance and order show up as differences
+    const steps = routes.flatMap((_, i) => [[i, 'up'], [i, 'down']]);
+    for (let round = 1; round <= ROUNDS; round++) {
+      for (const [i, way] of round % 2 ? steps : [...steps].reverse()) {
+        const [name, route, chunk] = routes[i];
+        tell(`Round ${round} of ${ROUNDS}, ${name}: ${way === 'up' ? device : peerDevice} is sending…`);
         try {
-          if (way === 'Sending') row.up = await push(route, chunk);
+          let speed;
+          if (way === 'up') speed = await push(route, chunk);
           else {
             const pushed = next('pushed', 120000);
             signal({ t: 'push', direct: route === direct, chunk });
             const r = await pushed; if (r.error) throw new Error(r.error);
-            row.down = r.speed;
+            speed = r.speed;
           }
-        } catch (e) { report.info.push(`${name}, ${way.toLowerCase()}: ${e.message}`); }
+          report.rows[i][way].push(speed);
+        } catch (e) { report.info.push(`${name}, ${way === 'up' ? 'sending' : 'receiving'}: ${e.message}`); }
         publish();
         await sleep(500);
       }
     }
+    if (direct.isOpen()) { const { rtt } = await routeInfo(); if (rtt !== undefined) report.info.push(`Direct delay afterwards ${Math.round(rtt * 1000)} ms`); }
     publish();
     tell('Done', true);
   } catch (e) { tell('Failed: ' + e.message, true); }
@@ -237,7 +244,8 @@ async function run() {
 
 let lastReport = '';
 function show(r) {
-  const fmt = (v) => (v === undefined ? '–' : (v / 1e6).toFixed(1) + ' MB/s');
+  const mb = (v) => (v / 1e6).toFixed(1);
+  const fmt = (v) => (!v.length ? '–' : `${mb(v.reduce((a, b) => a + b) / v.length)} MB/s` + (v.length > 1 ? ` (${v.map(mb).join(', ')})` : ''));
   $('table').hidden = false; $('copy').hidden = false;
   $('rows').replaceChildren(...r.rows.map((x) => {
     const tr = document.createElement('tr');
