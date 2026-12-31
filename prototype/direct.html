@@ -1,0 +1,281 @@
+<!doctype html>
+<!-- Prototype: is a direct WebRTC connection between two devices faster than the relay?
+     Run it with:  ./plopp --web prototype/direct.html
+     The relay carries the connection setup and is measured with the app's own chunk and window
+     sizes. Random data is sent and thrown away; nothing is saved. Not part of the app. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plopp: direct or relay?</title>
+<style>
+:root { color-scheme: light dark; --bg: #f4f5fb; --card: #fff; --text: #141826; --muted: #5b6275; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0b0d14; --card: #1a1d27; --text: #eef0f7; --muted: #9aa1b4; } }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px 14px; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 560px; margin: auto; background: var(--card); border-radius: 20px; padding: 22px; }
+h1 { font-size: 22px; margin: 0 0 6px; } p { margin: 0 0 14px; color: var(--muted); }
+#qr { display: block; width: 230px; margin: 0 auto 14px; background: #fff; padding: 10px; border-radius: 12px; }
+label { display: block; font-size: 14px; color: var(--muted); }
+input { width: 100%; font: inherit; padding: 10px; margin: 4px 0 14px; border-radius: 10px; border: 1px solid #8886; background: transparent; color: inherit; }
+button { font: inherit; font-weight: 600; padding: 12px 18px; border: 0; border-radius: 12px; background: #2563ff; color: #fff; }
+button:disabled { opacity: .4; } #copy { background: #8883; color: inherit; }
+table { width: 100%; border-collapse: collapse; margin: 16px 0; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 7px 4px; border-bottom: 1px solid #8883; } th:first-child, td:first-child { text-align: left; }
+#status { color: var(--text); font-weight: 600; } [hidden] { display: none !important; }
+</style>
+</head>
+<body><main>
+<h1>Direct or relay?</h1>
+<p>Measures how fast two devices can send through this server and directly to each other. Takes about a minute and can use several GB on a fast network, so avoid mobile data.</p>
+<p id="status">Connecting…</p>
+<div id="join"><img id="qr" alt="QR code to join"><p id="link" style="text-align:center;word-break:break-all"></p></div>
+<label>STUN server (sees the addresses of both devices; empty: same network only)
+<input id="stun" value="stun.l.google.com:19302" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+<button id="run" disabled>Run the test</button> <button id="copy" hidden>Copy result</button>
+<table hidden id="table"><thead><tr><th>Route</th><th>Sending</th><th>Receiving</th></tr></thead><tbody id="rows"></tbody></table>
+<p id="info"></p>
+</main>
+<script src="qr.js"></script>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const MB = 1024 * 1024, SECONDS = 6, RELAY_CHUNK = MB, MAX_WINDOW = 16 * MB;
+const DIRECT_CHUNKS = [64 * 1024, 256 * 1024];  // which message size works best is part of the question
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const status = (text) => { $('status').textContent = text; };
+
+// random, so nothing on the way can compress it
+const noise = new Uint8Array(MB + 1);
+for (let i = 0; i < noise.length; i += 65536) crypto.getRandomValues(noise.subarray(i, i + 65536));
+
+const device = (() => {
+  const ua = navigator.userAgent, touchMac = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+  const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) || touchMac ? 'iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'Mac' : 'Linux';
+  return os + ' ' + (/Firefox|FxiOS/.test(ua) ? 'Firefox' : /Edg/.test(ua) ? 'Edge' : /Chrome|CriOS/.test(ua) ? 'Chrome' : 'Safari');
+})();
+
+// ---------- the two routes ----------
+// Each has send(string or bytes), a chunk size, and room(): resolves once more may be queued.
+let ws, slot = null, peerDevice = '', busy = false;
+const relay = {
+  send(m) {
+    if (typeof m === 'string') ws.send(slot + m);
+    else { const b = new Uint8Array(m.length + 1); b[0] = slot.charCodeAt(0); b.set(m, 1); ws.send(b); }
+  },
+  room: async () => {},  // the window below limits it, as in the app
+  isOpen: () => slot !== null && ws.readyState === 1,
+};
+let pc = null, channel = null;
+const direct = {
+  send: (m) => channel.send(m),
+  room: async () => {
+    while (channel.bufferedAmount > 4 * MB) await Promise.race([new Promise((r) => { channel.onbufferedamountlow = r; }), sleep(500)]);
+  },
+  isOpen: () => !!channel && channel.readyState === 'open',
+};
+const signal = (obj) => relay.send(JSON.stringify(obj));
+
+// ---------- measuring: one side sends for a few seconds, the other counts ----------
+const waiting = new Map();  // message type -> resolve
+const next = (type, ms) => new Promise((ok, no) => {
+  const timer = setTimeout(() => { waiting.delete(type); no(new Error('no answer (' + type + ')')); }, ms);
+  waiting.set(type, (m) => { clearTimeout(timer); waiting.delete(type); ok(m); });
+});
+let acked = 0, onAck = null;
+let rx = null;
+
+async function push(route, chunk) {
+  const begun = performance.now(), data = noise.subarray(0, chunk);
+  let sent = 0, lastAck = begun; acked = 0;
+  route.send(JSON.stringify({ t: 'begin' }));
+  while (performance.now() - begun < SECONDS * 1000) {
+    if (!route.isOpen()) throw new Error('connection lost');
+    // about 1.5 s worth of data on the way, so a slow connection isn't still busy long afterwards
+    const seconds = (performance.now() - begun) / 1000, most = Math.min(MAX_WINDOW, Math.max(2 * MB, acked / seconds * 1.5));
+    if (sent - acked >= most) {
+      const before = acked;
+      await Promise.race([new Promise((r) => { onAck = r; }), sleep(500)]);
+      if (acked > before) lastAck = performance.now();
+      else if (performance.now() - lastAck > 20000) throw new Error('stalled');
+      continue;
+    }
+    await route.room();
+    route.send(data); sent += chunk;
+  }
+  const result = next('result', 60000);
+  route.send(JSON.stringify({ t: 'end' }));
+  const r = await result;
+  if (r.bytes !== sent) throw new Error(`sent ${sent} bytes, ${r.bytes} arrived`);
+  return r.speed;
+}
+
+function onData(route, size) {
+  if (!rx) return;
+  const now = performance.now();
+  if (!rx.bytes) { rx.first = now; rx.skipped = size; }  // the clock starts once the first chunk is there
+  rx.bytes += size; rx.last = now;
+  if (rx.bytes - rx.acked >= MB) { rx.acked = rx.bytes; route.send(JSON.stringify({ t: 'ack', n: rx.bytes })); }
+}
+
+function onText(route, text) {
+  const m = JSON.parse(text);
+  if (m.t === 'begin') rx = { bytes: 0, acked: 0, skipped: 0, first: 0, last: 0 };
+  else if (m.t === 'ack') { acked = m.n; if (onAck) { const f = onAck; onAck = null; f(); } }
+  else if (m.t === 'end') {
+    const s = (rx.last - rx.first) / 1000;
+    route.send(JSON.stringify({ t: 'result', bytes: rx.bytes, speed: s > 0 ? (rx.bytes - rx.skipped) / s : 0 }));
+    rx = null;
+  } else if (m.t === 'device') { peerDevice = m.name; }
+  else if (m.t === 'status') { busy = !m.done; $('run').disabled = busy; status(m.text); }
+  else if (m.t === 'report') show(m.report);
+  else if (m.t === 'push') {  // the other device wants to measure receiving
+    push(m.direct ? direct : relay, m.chunk).then((speed) => signal({ t: 'pushed', speed }), (e) => signal({ t: 'pushed', error: e.message }));
+  } else if (m.t === 'offer') answer(m).catch((e) => signal({ t: 'failed', error: e.message }));
+  else if (m.t === 'ice') addIce(m.candidate);
+  else if (m.t === 'failed') console.warn(m.error);
+  else if (m.t === 'ping') signal({ t: 'pong' });
+  else if (waiting.has(m.t)) waiting.get(m.t)(m);
+}
+
+// ---------- connecting directly ----------
+let early = [];  // candidates that arrive before the description
+function addIce(c) {
+  if (pc && pc.remoteDescription) pc.addIceCandidate(c).catch(console.warn); else early.push(c);
+}
+function newConnection(stun) {
+  if (pc) pc.close();
+  channel = null; early = [];
+  pc = new RTCPeerConnection({ iceServers: stun ? [{ urls: stun }] : [] });
+  pc.onicecandidate = (e) => { if (e.candidate) signal({ t: 'ice', candidate: e.candidate.toJSON() }); };
+}
+function useChannel(ch) {
+  channel = ch;
+  ch.binaryType = 'arraybuffer'; ch.bufferedAmountLowThreshold = MB;
+  ch.onmessage = (e) => { if (typeof e.data === 'string') onText(direct, e.data); else onData(direct, e.data.byteLength); };
+}
+async function described(d) {
+  await pc.setRemoteDescription(d);
+  for (const c of early.splice(0)) addIce(c);
+}
+async function answer(m) {
+  newConnection(m.stun);
+  pc.ondatachannel = (e) => useChannel(e.channel);
+  await described(m.description);
+  await pc.setLocalDescription(await pc.createAnswer());
+  signal({ t: 'answer', description: pc.localDescription.toJSON() });
+}
+async function openDirect(stun) {
+  newConnection(stun);
+  useChannel(pc.createDataChannel('plopp'));
+  const opened = new Promise((r) => { channel.onopen = r; }), begun = performance.now();
+  const answered = next('answer', 15000);
+  await pc.setLocalDescription(await pc.createOffer());
+  signal({ t: 'offer', stun, description: pc.localDescription.toJSON() });
+  await described((await answered).description);
+  await Promise.race([opened, sleep(15000)]);
+  if (!direct.isOpen()) throw new Error('no direct connection within 15 s (' + pc.iceConnectionState + ')');
+  return Math.round(performance.now() - begun);
+}
+// How the two devices reach each other: host = own address, srflx/prflx = an address seen from outside
+async function routeInfo() {
+  const stats = new Map(); (await pc.getStats()).forEach((s) => stats.set(s.id, s));
+  const all = [...stats.values()], transport = all.find((s) => s.type === 'transport' && s.selectedCandidatePairId);
+  const pair = transport ? stats.get(transport.selectedCandidatePairId) : all.find((s) => s.type === 'candidate-pair' && (s.selected || (s.nominated && s.state === 'succeeded')));
+  if (!pair) return { kind: 'unknown' };
+  const a = stats.get(pair.localCandidateId) || {}, b = stats.get(pair.remoteCandidateId) || {};
+  return { kind: `${a.candidateType} ↔ ${b.candidateType}, ${a.protocol || 'udp'}`, rtt: pair.currentRoundTripTime };
+}
+
+// ---------- the test ----------
+async function relayDelay() {
+  const times = [];
+  for (let i = 0; i < 5; i++) { const t = performance.now(), pong = next('pong', 5000); signal({ t: 'ping' }); await pong; times.push(performance.now() - t); }
+  return times.sort((a, b) => a - b)[2];
+}
+async function run() {
+  const tell = (text, done = false) => { status(text); signal({ t: 'status', text, done }); };
+  const report = { from: device, to: peerDevice, rows: [], info: [] };
+  const publish = () => { show(report); signal({ t: 'report', report }); };
+  let lock = null;
+  busy = true; $('run').disabled = true;
+  try {
+    try { lock = await navigator.wakeLock.request('screen'); } catch (_) {}
+    report.info.push(`Relay delay: ${Math.round(await relayDelay())} ms`);
+    tell('Connecting directly…');
+    let stun = $('stun').value.trim(); if (stun && !/^stuns?:/.test(stun)) stun = 'stun:' + stun;
+    const routes = [['Relay', relay, RELAY_CHUNK]];
+    try {
+      const ms = await openDirect(stun), info = await routeInfo();
+      report.info.push(`Direct: ${info.kind}, set up in ${ms} ms` + (info.rtt !== undefined ? `, delay ${Math.round(info.rtt * 1000)} ms` : ''));
+      const limit = pc.sctp && pc.sctp.maxMessageSize || 65536;
+      for (const c of DIRECT_CHUNKS) if (c <= limit) routes.push([`Direct, ${c / 1024} KB`, direct, c]);
+    } catch (e) { report.info.push('Direct: ' + e.message); }
+    for (const [name, route, chunk] of routes) {
+      const row = { name }; report.rows.push(row);
+      for (const way of ['Sending', 'Receiving']) {
+        tell(`${name}: ${way === 'Sending' ? device : peerDevice} is sending…`);
+        try {
+          if (way === 'Sending') row.up = await push(route, chunk);
+          else {
+            const pushed = next('pushed', 120000);
+            signal({ t: 'push', direct: route === direct, chunk });
+            const r = await pushed; if (r.error) throw new Error(r.error);
+            row.down = r.speed;
+          }
+        } catch (e) { report.info.push(`${name}, ${way.toLowerCase()}: ${e.message}`); }
+        publish();
+        await sleep(500);
+      }
+    }
+    publish();
+    tell('Done', true);
+  } catch (e) { tell('Failed: ' + e.message, true); }
+  if (lock) lock.release().catch(() => {});
+  busy = false; $('run').disabled = !relay.isOpen();
+}
+
+let lastReport = '';
+function show(r) {
+  const fmt = (v) => (v === undefined ? '–' : (v / 1e6).toFixed(1) + ' MB/s');
+  $('table').hidden = false; $('copy').hidden = false;
+  $('rows').replaceChildren(...r.rows.map((x) => {
+    const tr = document.createElement('tr');
+    for (const v of [x.name, fmt(x.up), fmt(x.down)]) tr.append(Object.assign(document.createElement('td'), { textContent: v }));
+    return tr;
+  }));
+  const note = `Sending: ${r.from} → ${r.to}. Receiving: the other way.`;
+  $('info').textContent = [note, ...r.info].join(' · ');
+  lastReport = [note, ...r.rows.map((x) => `${x.name}: sending ${fmt(x.up)}, receiving ${fmt(x.down)}`), ...r.info].join('\n');
+}
+
+// ---------- session ----------
+function connect() {
+  const url = new URL('ws' + location.search, location.href);
+  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  ws = new WebSocket(url); ws.binaryType = 'arraybuffer';
+  ws.onmessage = (e) => {
+    if (typeof e.data !== 'string') { onData(relay, e.data.byteLength - 1); return; }
+    if (e.data[0] !== '{') { onText(relay, e.data.slice(1)); return; }
+    const m = JSON.parse(e.data);
+    if (m.type === 'hello') {
+      history.replaceState(null, '', '?s=' + m.session);  // a reload returns to the session
+      $('qr').src = 'data:image/svg+xml,' + encodeURIComponent(QR.svg(m.url)); $('link').textContent = m.url;
+      status('Open this page on the other device: scan the code');
+    } else if (m.type === 'peer') {
+      slot = m.connected ? String.fromCharCode(48 + m.slot) : null;
+      $('join').hidden = m.connected; $('run').disabled = !m.connected;
+      status(m.connected ? 'Connected. Press the button on either device' : 'The other device left');
+      if (m.connected) signal({ t: 'device', name: device });
+    } else if (m.type === 'error') status(m.message);
+  };
+  ws.onclose = () => { slot = null; $('run').disabled = true; status('Connection to the server lost. Reload the page'); };
+}
+$('run').onclick = run;
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(lastReport); $('copy').textContent = 'Copied'; }
+  catch (_) { prompt('Copy the result:', lastReport); }  // no clipboard without HTTPS
+};
+connect();
+</script>
+</body></html>
