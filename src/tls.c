@@ -19,6 +19,7 @@ struct tls_conn {
 };
 
 static SSL_CTX *g_ctx;
+static int g_chacha; /* prefer ChaCha20 to AES */
 
 int tls_available(void) { return 1; }
 
@@ -61,17 +62,24 @@ static long long cipher_time(const EVP_CIPHER *cipher)
 /* OpenSSL prefers AES-256. On processors without AES instructions, such as those
  * of older Raspberry Pis, ChaCha20 is several times faster, and the relay both
  * decrypts and encrypts every byte. Both are considered equally secure. */
-static void prefer_fastest_cipher(void)
+static void prefer_cipher(tls_cipher cipher)
 {
-    long long chacha = cipher_time(EVP_chacha20_poly1305());
-    if (!chacha || chacha >= cipher_time(EVP_aes_256_gcm()))
+    if (cipher == CIPHER_AUTO) {
+        long long chacha = cipher_time(EVP_chacha20_poly1305());
+        cipher = chacha && chacha < cipher_time(EVP_aes_256_gcm()) ? CIPHER_CHACHA : CIPHER_AES;
+    }
+    g_chacha = cipher == CIPHER_CHACHA;
+    if (!g_chacha)
         return;
     SSL_CTX_set_ciphersuites(g_ctx, "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:"
                                     "TLS_AES_256_GCM_SHA384");
     SSL_CTX_set_cipher_list(g_ctx, "DEFAULT:+AES"); /* TLS 1.2: AES moves to the end */
 }
 
-int tls_init(const char *cert_file, const char *key_file, char *err, size_t errsz)
+const char *tls_cipher_name(void) { return g_chacha ? "ChaCha20" : "AES"; }
+
+int tls_init(const char *cert_file, const char *key_file, tls_cipher cipher, char *err,
+             size_t errsz)
 {
     if (!key_file)
         key_file = cert_file;
@@ -83,7 +91,7 @@ int tls_init(const char *cert_file, const char *key_file, char *err, size_t errs
     SSL_CTX_set_min_proto_version(g_ctx, TLS1_2_VERSION);
     SSL_CTX_set_mode(g_ctx, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
     SSL_CTX_set_options(g_ctx, SSL_OP_NO_RENEGOTIATION | SSL_OP_CIPHER_SERVER_PREFERENCE);
-    prefer_fastest_cipher();
+    prefer_cipher(cipher);
     if (SSL_CTX_use_certificate_chain_file(g_ctx, cert_file) != 1) {
         last_error("cannot load certificate", cert_file, err, errsz);
         return -1;
@@ -201,14 +209,17 @@ struct tls_conn {
 
 int tls_available(void) { return 0; }
 
-int tls_init(const char *cert_file, const char *key_file, char *err, size_t errsz)
+int tls_init(const char *cert_file, const char *key_file, tls_cipher cipher, char *err,
+             size_t errsz)
 {
     (void)cert_file;
     (void)key_file;
+    (void)cipher;
     snprintf(err, errsz, "this build has no TLS support (rebuild with OpenSSL: make TLS=1)");
     return -1;
 }
 
+const char *tls_cipher_name(void) { return ""; }
 tls_conn *tls_new(int fd) { (void)fd; return NULL; }
 int tls_handshake(tls_conn *t, int *want) { (void)t; (void)want; return -1; }
 long tls_read(tls_conn *t, void *buf, size_t n) { (void)t; (void)buf; (void)n; return -1; }

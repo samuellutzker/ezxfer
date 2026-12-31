@@ -1,6 +1,8 @@
 #ifndef PLOPP_SERVER_H
 #define PLOPP_SERVER_H
 
+#include "tls.h"
+
 typedef struct {
     const char *bind_addr; /* e.g. "0.0.0.0" */
     int port;
@@ -8,6 +10,7 @@ typedef struct {
     const char *web_file;  /* optional: serve this HTML template instead of the built-in */
     const char *tls_cert;  /* PEM certificate chain; enables HTTPS when set */
     const char *tls_key;   /* PEM private key (defaults to tls_cert) */
+    tls_cipher tls_cipher; /* which one to prefer */
     const char *redirect_page; /* optional: write an HTML page here that leads to us */
     int max_devices;       /* in a group session, up to MAX_DEVICES; 2 turns groups off */
     int session_timeout;   /* seconds an empty session waits for its devices to return */

@@ -285,7 +285,7 @@ def http_index(srv):
     st, h, body = get(srv.port, "/")
     assert st == 200 and h["content-type"].startswith("text/html")
     assert int(h["content-length"]) == len(body)
-    assert b"<title>Plopp</title>" in body and b"{{VERSION}}" not in body and b"v2.0.0" in body
+    assert b"<title>Plopp</title>" in body and b"{{VERSION}}" not in body and b"v2.1.0" in body
     assert get(srv.port, "/index.html")[0] == 200
 
 
@@ -910,7 +910,7 @@ def test_options():
     srv = Server("--web", f.name)
     try:
         st, _, body = get(srv.port, "/")
-        assert st == 200 and body == b"<p>custom template 2.0.0 / 2.0.0</p>", body
+        assert st == 200 and body == b"<p>custom template 2.1.0 / 2.1.0</p>", body
     finally:
         srv.stop()
         os.unlink(f.name)
@@ -930,6 +930,10 @@ def test_options():
         assert r.returncode == 2 and b"invalid number of devices" in r.stderr
     r = subprocess.run([BIN, "--key", KEY], capture_output=True)
     assert r.returncode == 2 and b"--key requires --cert" in r.stderr
+    r = subprocess.run([BIN, "--cipher", "chacha"], capture_output=True)
+    assert r.returncode == 2 and b"--cipher requires --cert" in r.stderr
+    r = subprocess.run([BIN, "--cipher", "rot13"], capture_output=True)
+    assert r.returncode == 2 and b"invalid cipher" in r.stderr
     r = subprocess.run([BIN, "--cert", "/nonexistent.pem", "-q"], capture_output=True)
     assert r.returncode == 1 and r.stderr, r.stderr
     PASSED.append("option_validation")
@@ -1102,23 +1106,35 @@ def test_tls_options():
     PASSED.append("tls_bad_pem_files")
     print("  ok  tls_bad_pem_files")
 
-    # without AES instructions, which OpenSSL can be told to ignore on x86, ChaCha20 comes first
+    # the preferred cipher. OpenSSL can be told to ignore the AES instructions of
+    # x86 processors; the default is then ChaCha20.
+    no_aes = {"OPENSSL_ia32cap": "~0x200000200000000:~0x60000000000"}
+    cases = [(["--cipher", "aes"], no_aes, "AES"), (["--cipher", "chacha"], {}, "CHACHA20")]
     if platform.machine().lower() in ("x86_64", "amd64"):
+        cases += [([], no_aes, "CHACHA20"), (["--cipher", "auto"], no_aes, "CHACHA20")]
+    for args, env, expected in cases:
         port = free_port()
-        env = dict(os.environ, OPENSSL_ia32cap="~0x200000200000000:~0x60000000000")
-        p = subprocess.Popen([BIN, "-p", str(port), "-q", *cert_args()], env=env)
+        p = subprocess.Popen([BIN, "-p", str(port), *cert_args(), *args], env=dict(os.environ, **env), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             time.sleep(0.5)
             for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
                 ctx = ssl.create_default_context(cafile=CERT)
                 ctx.maximum_version = version
                 with ctx.wrap_socket(socket.create_connection(("127.0.0.1", port)), server_hostname="127.0.0.1") as s:
-                    assert "CHACHA20" in s.cipher()[0], s.cipher()
+                    assert expected in s.cipher()[0], (args, s.cipher())
+            # only a preference: a client that doesn't know the cipher can still connect
+            ctx = ssl.create_default_context(cafile=CERT)
+            ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+            other = "ECDHE+AESGCM" if expected == "CHACHA20" else "ECDHE+CHACHA20"
+            ctx.set_ciphers(other)
+            with ctx.wrap_socket(socket.create_connection(("127.0.0.1", port)), server_hostname="127.0.0.1") as s:
+                assert expected not in s.cipher()[0], (args, s.cipher())
         finally:
             p.terminate()
-            p.wait(5)
-        PASSED.append("tls_fastest_cipher")
-        print("  ok  tls_fastest_cipher")
+            out, _ = p.communicate(timeout=5)
+        assert expected in re.search(rb"Preferred cipher: +(\S+)", out)[1].decode().upper(), out
+    PASSED.append("tls_preferred_cipher")
+    print("  ok  tls_preferred_cipher")
 
 
 def main():
