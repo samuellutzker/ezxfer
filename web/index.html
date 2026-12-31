@@ -189,6 +189,9 @@ body:not(.cansend) .locked { display: block; }
 .item.paused .bar i { background: var(--warn); }
 .actions { display: flex; gap: 6px; }
 @media (max-width: 480px) {
+  .brand { gap: 8px; }
+  .brand .word { height: 28px; }
+  .brand small { display: none; }
   .wrap { padding: 14px 12px 32px; }
   .card { padding: 18px; border-radius: 18px; }
   .item { grid-template-columns: 38px minmax(0,1fr); }
@@ -209,8 +212,8 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
 <div class="wrap">
   <header>
     <div class="brand">
-      <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-linecap="round"><circle cx="12" cy="15.5" r="5" stroke-width="3"/><path d="M12 2.8V7M7.8 5.5v2M16.2 5.5v2" stroke-width="2.2"/></svg></div>
-      <!-- "plopp", drawn: the o has fallen out of the line (see plopp()) -->
+      <div class="logo"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-linecap="round"><circle cx="12" cy="15.5" r="5" stroke-width="3"/><path d="M12 2.8V7M7.8 5.5v2M16.2 5.5v2" stroke-width="2.2"/></svg></div>
+      <!-- "plopp", drawn: the o has fallen out of the line (see dropO) -->
       <svg class="word" id="word" viewBox="0 0 126 58" fill="none" stroke="currentColor" stroke-width="5.6" stroke-linecap="round" role="img" aria-label="Plopp">
         <defs><linearGradient id="wordFill" x1="0" y1="0" x2="1" y2="1"><stop stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent2)"/></linearGradient></defs>
         <circle cx="14" cy="30" r="10"/><path d="M4 30v24M33 7v33"/>
@@ -885,10 +888,10 @@ footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 2
   // Final states: done, declined, cancelled, failed (with t.error).
   // (a transfer that has ended stays as it ended)
   function endOut(t, state, error) { if (!OUT_ACTIVE.includes(t.state)) return; t.state = state; t.paused = false; t.error = error; render(t); kickPump(t.peer); }
-  function endIn(t, state, error) { if (!IN_ACTIVE.includes(t.state)) return; abortWriter(t); t.state = state; t.paused = false; t.error = error; render(t); if (state === 'done') plopp(); }
+  function endIn(t, state, error) { if (!IN_ACTIVE.includes(t.state)) return; abortWriter(t); t.state = state; t.paused = false; t.error = error; render(t); if (state === 'done') dropO(); }
 
   // A file has arrived: the o in the logo drops into place.
-  function plopp() {
+  function dropO() {
     $('word').classList.remove('drop-o');
     $('word').getBoundingClientRect();  // restarts the animation if it's still running
     $('word').classList.add('drop-o');

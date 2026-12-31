@@ -225,7 +225,7 @@ Writes are chained on `t.chain`; acks are sent after each write.
   - **End:** `change` or `cancel`, or focus returning after the picker took it away.
   - **Download prompts:** the page can't know whether one will appear, so `maybeChoosingSaveLocation()` withdraws the announcement after 3 s unless the page was left.
 - `updateWakeLock()` keeps the screen on while transfers are busy (or checking). The Wake Lock API needs a secure context; elsewhere, touch devices get a "keep this screen on" hint instead.
-- The logo is drawn as inline SVG, so it needs no font. `plopp()` lets its "o" drop when a file has arrived (not with reduced motion).
+- The logo is drawn as inline SVG, so it needs no font. `dropO()` lets its "o" drop when a file has arrived (not with reduced motion).
 - `window.plopp` exposes state (including `encrypted` and `rejected`) and fault injection (`dropConnection`, `freezeConnection`) **for the tests only**.
 
 ## Tests
