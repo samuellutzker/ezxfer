@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include "tls.h"
 
 #include <stdio.h>
@@ -5,10 +6,12 @@
 #ifdef PLOPP_TLS
 
 #include <openssl/err.h>
+#include <openssl/evp.h>
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 struct tls_conn {
     SSL *ssl;
@@ -29,6 +32,45 @@ static void last_error(const char *what, const char *file, char *err, size_t err
     ERR_clear_error();
 }
 
+/* Nanoseconds to encrypt 64 KB, the best of three tries; 0 if the cipher is missing. */
+static long long cipher_time(const EVP_CIPHER *cipher)
+{
+    static unsigned char buf[65536];
+    const unsigned char key[32] = {0}, iv[12] = {0};
+    long long best = 0;
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    for (int i = 0; ctx && i < 3; i++) {
+        struct timespec a, b;
+        int len;
+        clock_gettime(CLOCK_MONOTONIC, &a);
+        if (EVP_EncryptInit_ex(ctx, cipher, NULL, key, iv) != 1 ||
+            EVP_EncryptUpdate(ctx, buf, &len, buf, sizeof buf) != 1) {
+            best = 0;
+            break;
+        }
+        clock_gettime(CLOCK_MONOTONIC, &b);
+        long long ns = (b.tv_sec - a.tv_sec) * 1000000000LL + (b.tv_nsec - a.tv_nsec);
+        if (!best || ns < best)
+            best = ns;
+    }
+    EVP_CIPHER_CTX_free(ctx);
+    ERR_clear_error();
+    return best;
+}
+
+/* OpenSSL prefers AES-256. On processors without AES instructions, such as those
+ * of older Raspberry Pis, ChaCha20 is several times faster, and the relay both
+ * decrypts and encrypts every byte. Both are considered equally secure. */
+static void prefer_fastest_cipher(void)
+{
+    long long chacha = cipher_time(EVP_chacha20_poly1305());
+    if (!chacha || chacha >= cipher_time(EVP_aes_256_gcm()))
+        return;
+    SSL_CTX_set_ciphersuites(g_ctx, "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:"
+                                    "TLS_AES_256_GCM_SHA384");
+    SSL_CTX_set_cipher_list(g_ctx, "DEFAULT:+AES"); /* TLS 1.2: AES moves to the end */
+}
+
 int tls_init(const char *cert_file, const char *key_file, char *err, size_t errsz)
 {
     if (!key_file)
@@ -41,6 +83,7 @@ int tls_init(const char *cert_file, const char *key_file, char *err, size_t errs
     SSL_CTX_set_min_proto_version(g_ctx, TLS1_2_VERSION);
     SSL_CTX_set_mode(g_ctx, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
     SSL_CTX_set_options(g_ctx, SSL_OP_NO_RENEGOTIATION | SSL_OP_CIPHER_SERVER_PREFERENCE);
+    prefer_fastest_cipher();
     if (SSL_CTX_use_certificate_chain_file(g_ctx, cert_file) != 1) {
         last_error("cannot load certificate", cert_file, err, errsz);
         return -1;
