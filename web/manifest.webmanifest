@@ -1,0 +1,14 @@
+{
+  "name": "Plopp",
+  "short_name": "Plopp",
+  "description": "Send files between your devices, right from the browser.",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "background_color": "#0b0d14",
+  "theme_color": "#0b0d14",
+  "icons": [
+    { "src": "icon.svg", "type": "image/svg+xml", "sizes": "any", "purpose": "any" },
+    { "src": "icon.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
+  ]
+}

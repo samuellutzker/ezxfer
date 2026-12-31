@@ -31,6 +31,7 @@ How the code fits together, and what to know before changing it. User-facing doc
 | `web/sw.js` | Service worker for streamed downloads |
 | `web/e2e.js` | End-to-end encryption: keys, key derivation, sealing and opening |
 | `web/qr.js` | QR encoder (byte mode, versions 1–40) for the page's QR code |
+| `web/manifest.webmanifest`, `web/icon.*` | Make the page installable as an app. `icon.png` is `icon.svg` without rounded corners, 512×512: the system cuts its own shape |
 | `web/check.js` | CRC32 per 1 MB chunk, file fingerprint, read-back check |
 | `tools/embed.c` | Turns a file into a C byte array at build time |
 | `tests/` | Unit, QR reference, integration and browser tests (see [Tests](#tests)) |
@@ -51,7 +52,7 @@ There are no threads and no locks.
 2. With TLS only: `TS_DETECT` → `TS_HANDSHAKE` → `TS_READY`, in `tls_progress()`. Detect peeks at the first byte: `0x16` is a TLS ClientHello, anything else is plain HTTP, which gets a 301 to `https://`.
 3. `handle_http()` → route:
    - `/` serves the pre-rendered page
-   - `/sw.js`, `/e2e.js`, `/qr.js`, `/check.js` serve the scripts (the `SCRIPTS` table)
+   - `/sw.js`, `/e2e.js`, `/manifest.webmanifest`, `/icon.png`, … serve the files in the `ASSETS` table (also listed in the Makefile)
    - `/ws` upgrades the connection: `ws_upgrade()`
    - `/health`
 4. `handle_ws()`: parse frames, answer `ping`/`options`/`close`, reassemble fragments, and `relay()` everything else to the device it's addressed to.

@@ -295,10 +295,18 @@ def http_head(srv):
 
 
 @test
-def http_scripts(srv):
+def http_page_files(srv):
     for path, marker in (("/sw.js", b"self.addEventListener"), ("/e2e.js", b"root.E2E"), ("/qr.js", b"root.QR"), ("/check.js", b"root.Check")):
         st, h, body = get(srv.port, path)
         assert st == 200 and h["content-type"].startswith("text/javascript") and marker in body, path
+    st, h, body = get(srv.port, "/manifest.webmanifest")
+    app = json.loads(body)
+    assert st == 200 and h["content-type"] == "application/manifest+json" and app["name"] == "Plopp", h
+    for icon in app["icons"]:
+        st, h, body = get(srv.port, "/" + icon["src"])
+        assert st == 200 and h["content-type"] == icon["type"] and body.startswith((b"<svg", b"\x89PNG")), icon
+    # relative to the page, so the app also installs from under a path
+    assert not any(a.startswith(("/", "http")) for a in [app["start_url"], app["scope"]] + [i["src"] for i in app["icons"]])
     assert get(srv.port, "/qr.svg?d=x")[0] == 404  # QR codes are drawn by the page: links with a key never reach the server
 
 

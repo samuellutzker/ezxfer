@@ -24,15 +24,16 @@ $(BUILD):
 $(BUILD)/embed: tools/embed.c | $(BUILD)
 	$(CC) -O2 -o $@ $<
 
-$(BUILD)/index_html.h: web/index.html $(BUILD)/embed
-	$(BUILD)/embed $< index_html > $@
+# files served next to the page; web/<name>.<ext> becomes build/<name>_<ext>.h
+ASSETS := sw.js e2e.js qr.js check.js manifest.webmanifest icon.svg icon.png
+WEB_HEADERS := $(foreach f,index.html $(ASSETS),$(BUILD)/$(subst .,_,$(f)).h)
+define EMBED
+$(BUILD)/$(subst .,_,$(1)).h: web/$(1) $(BUILD)/embed
+	$(BUILD)/embed $$< $(subst .,_,$(1)) > $$@
+endef
+$(foreach f,index.html $(ASSETS),$(eval $(call EMBED,$(f))))
 
-# the page's scripts, served as /<name>.js
-SCRIPTS := sw e2e qr check
-$(BUILD)/%_js.h: web/%.js $(BUILD)/embed
-	$(BUILD)/embed $< $*_js > $@
-
-plopp: $(SRCS) src/*.h $(BUILD)/index_html.h $(SCRIPTS:%=$(BUILD)/%_js.h) $(BUILD)/tls-$(TLS)
+plopp: $(SRCS) src/*.h $(WEB_HEADERS) $(BUILD)/tls-$(TLS)
 	$(CC) $(CFLAGS) $(TLS_CFLAGS) -I$(BUILD) -o $@ $(SRCS) $(LDFLAGS) $(TLS_LIBS)
 
 # rebuild when switching between TLS=0 and TLS=1

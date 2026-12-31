@@ -8,6 +8,9 @@
 #include "index_html.h"
 #include "check_js.h"
 #include "e2e_js.h"
+#include "icon_png.h"
+#include "icon_svg.h"
+#include "manifest_webmanifest.h"
 #include "qr_js.h"
 #include "sw_js.h"
 
@@ -434,24 +437,33 @@ static void conn_free(conn *c)
 static char *g_template; /* contents of --web file, if any */
 static size_t g_template_len;
 
-/* The page's scripts, served as /<name>.js (embedded from web/ at build time). */
+/* The files the page needs, served next to it (embedded from web/ at build time). */
 typedef struct {
-    const char *path;
+    const char *path, *type;
     const unsigned char *data;
     size_t len;
-} script;
-#define SCRIPT(name) {"/" #name ".js", name##_js, sizeof name##_js - 1} /* minus embed's NUL */
-static const script SCRIPTS[] = {SCRIPT(sw), SCRIPT(e2e), SCRIPT(qr), SCRIPT(check)};
+} asset;
+#define ASSET(name, ext, type) {"/" #name "." #ext, type, name##_##ext, sizeof name##_##ext - 1} /* minus embed's NUL */
+#define JS "text/javascript; charset=utf-8"
+static const asset ASSETS[] = {
+    ASSET(sw, js, JS),
+    ASSET(e2e, js, JS),
+    ASSET(qr, js, JS),
+    ASSET(check, js, JS),
+    ASSET(manifest, webmanifest, "application/manifest+json"),
+    ASSET(icon, svg, "image/svg+xml"),
+    ASSET(icon, png, "image/png"),
+};
 
-static const script *find_script(const char *path)
+static const asset *find_asset(const char *path)
 {
-    for (size_t i = 0; i < sizeof SCRIPTS / sizeof SCRIPTS[0]; i++)
-        if (strcmp(path, SCRIPTS[i].path) == 0)
-            return &SCRIPTS[i];
+    for (size_t i = 0; i < sizeof ASSETS / sizeof ASSETS[0]; i++)
+        if (strcmp(path, ASSETS[i].path) == 0)
+            return &ASSETS[i];
     return NULL;
 }
 
-/* Identifies the page and scripts being served. Pages compare it with the
+/* Identifies the page and files being served. Pages compare it with the
  * one in "hello" and reload when they are older than the server, so a page
  * left open across a server upgrade never talks an outdated protocol. */
 static char g_build[17];
@@ -463,9 +475,9 @@ static void compute_build_id(void)
     size_t page_len = g_template ? g_template_len : index_html_len;
     for (size_t i = 0; i < page_len; i++)
         h = (h ^ page[i]) * 0x100000001b3ull;
-    for (size_t s = 0; s < sizeof SCRIPTS / sizeof SCRIPTS[0]; s++)
-        for (size_t i = 0; i < SCRIPTS[s].len; i++)
-            h = (h ^ SCRIPTS[s].data[i]) * 0x100000001b3ull;
+    for (size_t s = 0; s < sizeof ASSETS / sizeof ASSETS[0]; s++)
+        for (size_t i = 0; i < ASSETS[s].len; i++)
+            h = (h ^ ASSETS[s].data[i]) * 0x100000001b3ull;
     snprintf(g_build, sizeof g_build, "%016llx", (unsigned long long)h);
 }
 
@@ -678,11 +690,11 @@ static void handle_http(conn *c)
         http_error(c, 405, "Method Not Allowed");
         return;
     }
-    const script *js;
+    const asset *file;
     if (strcmp(req.path, "/") == 0 || strcmp(req.path, "/index.html") == 0)
         serve_index(c);
-    else if ((js = find_script(req.path)))
-        http_respond(c, 200, "OK", "text/javascript; charset=utf-8", js->data, js->len, NULL);
+    else if ((file = find_asset(req.path)))
+        http_respond(c, 200, "OK", file->type, file->data, file->len, NULL);
     else if (strcmp(req.path, "/ws") == 0 && is_get)
         ws_upgrade(c, &req);
     else if (strcmp(req.path, "/health") == 0)

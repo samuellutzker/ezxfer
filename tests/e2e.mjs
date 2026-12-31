@@ -42,6 +42,15 @@ try {
     ok('http:// is redirected to https://');
   }
 
+  // ---------- installable as an app ----------
+  const cdp = await desk.newCDPSession(A);
+  const manifest = await cdp.send('Page.getAppManifest');
+  assert(manifest.url.endsWith('/manifest.webmanifest') && !manifest.errors.length, 'manifest: ' + JSON.stringify(manifest.errors));
+  const { installabilityErrors } = await cdp.send('Page.getInstallabilityErrors');
+  const notInstallable = installabilityErrors.map((e) => e.errorId).filter((e) => e !== 'in-incognito');  // as test pages are
+  assert(!notInstallable.length, 'not installable: ' + notInstallable);
+  ok('can be installed as an app');
+
   // ---------- "scan" the QR code from the rendered image ----------
   let scanned = joinUrl;
   if (jsqr) {

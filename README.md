@@ -41,6 +41,10 @@ mkcert -cert-file cert.pem -key-file key.pem 192.168.1.20 localhost
 
 If the machine already runs a web server, Plopp can [run behind it](docs/WEBSERVER.md) and use its HTTPS.
 
+## Install as an app
+
+Over HTTPS, choose **Install** or **Add to Home Screen** in the browser's menu. Plopp then gets its own icon and window. The server still has to be running.
+
 ## End-to-end encryption
 
 On HTTPS pages, tick **End-to-end encryption** before the other device connects. Files and file names are then encrypted in the browser with a key the server never sees. The QR code and link contain the key; when joining by session code, you type it in.
